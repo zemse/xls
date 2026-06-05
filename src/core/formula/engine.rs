@@ -118,19 +118,37 @@ impl Engine {
         }
 
         // 3. Build edges precedent → dependent among formula cells.
+        //
+        // For each dependent's referenced ranges we find the *formula* cells that
+        // fall inside them. Small ranges (the overwhelmingly common case — a cell
+        // referencing a neighbour or a modest block) are resolved by enumerating
+        // their cells and probing the coord→node index, which is O(area). Only
+        // genuinely huge ranges (e.g. whole columns) fall back to scanning the
+        // formula set. This keeps recalc near-linear instead of O(F²).
+        const ENUM_THRESHOLD: u64 = 4096;
         let n = formulas.len();
         let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n]; // node -> dependents
         let mut indeg = vec![0usize; n];
         for (dependent, rngs) in ranges.iter().enumerate() {
             let mut precedents: HashSet<usize> = HashSet::new();
-            for &(coord, _) in &formulas {
-                if let Some(&prec_id) = index.get(&coord) {
-                    if prec_id == dependent {
-                        continue;
+            for rg in rngs {
+                let area = (rg.r1 - rg.r0 + 1) as u64 * (rg.c1 - rg.c0 + 1) as u64;
+                if area <= ENUM_THRESHOLD {
+                    for r in rg.r0..=rg.r1 {
+                        for c in rg.c0..=rg.c1 {
+                            if let Some(&prec_id) = index.get(&(rg.sheet, r, c)) {
+                                if prec_id != dependent {
+                                    precedents.insert(prec_id);
+                                }
+                            }
+                        }
                     }
-                    let (ps, pr, pc) = coord;
-                    if rngs.iter().any(|rg| rg.contains(ps, pr, pc)) {
-                        precedents.insert(prec_id);
+                } else {
+                    // Large range: scan the (sparse) formula set instead.
+                    for (coord, &prec_id) in &index {
+                        if prec_id != dependent && rg.contains(coord.0, coord.1, coord.2) {
+                            precedents.insert(prec_id);
+                        }
                     }
                 }
             }
@@ -155,8 +173,14 @@ impl Engine {
         }
 
         let mut report = RecalcReport::default();
+        // Any node not emitted by Kahn's algorithm participates in a cycle. Use a
+        // boolean marker (O(n)) rather than `order.contains` (which would be O(n²)).
         let in_cycle: HashSet<usize> = if order.len() < n {
-            (0..n).filter(|i| !order.contains(i)).collect()
+            let mut placed = vec![false; n];
+            for &node in &order {
+                placed[node] = true;
+            }
+            (0..n).filter(|&i| !placed[i]).collect()
         } else {
             HashSet::new()
         };
