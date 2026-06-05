@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use super::context::Context;
 use super::value::Value;
 
+pub mod database;
 pub mod datetime;
 pub mod engineering;
 pub mod financial;
@@ -117,6 +118,7 @@ impl Registry {
         info::register(&mut r);
         financial::register(&mut r);
         engineering::register(&mut r);
+        database::register(&mut r);
         stubs::register(&mut r);
         r
     }
