@@ -35,4 +35,18 @@ pub const EXT_FUNCTIONS: &[&str] = &[
     "FILTERXML",
     "ENCODEURL",
     "GETPIVOTDATA",
+    // Locale / East-Asian text and phonetic functions (need locale/phonetic data).
+    "ASC",
+    "DBCS",
+    "PHONETIC",
+    "BAHTTEXT",
+    "DETECTLANGUAGE",
+    "TRANSLATE",
+    // Pivot / image / stock / macro functions (need a host application or service).
+    "GROUPBY",
+    "PIVOTBY",
+    "IMAGE",
+    "STOCKHISTORY",
+    "CALL",
+    "REGISTER.ID",
 ];

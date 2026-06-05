@@ -233,18 +233,18 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `CHISQ.DIST.RT` — chi-squared right tail [T3]
 - [x] `CHISQ.INV` — chi-squared inverse [T3]
 - [x] `CHISQ.INV.RT` — chi-squared inverse right [T3]
-- [ ] `CHISQ.TEST` — chi-squared test [T3]
+- [x] `CHISQ.TEST` — chi-squared test [T3]
 - [x] `F.DIST` — F distribution [T3]
 - [x] `F.DIST.RT` — F right tail [T3]
 - [x] `F.INV` — F inverse [T3]
 - [x] `F.INV.RT` — F inverse right [T3]
-- [ ] `F.TEST` — F test [T3]
+- [x] `F.TEST` — F test [T3]
 - [x] `T.DIST` — t distribution [T3]
 - [x] `T.DIST.2T` — t two-tailed [T3]
 - [x] `T.DIST.RT` — t right tail [T3]
 - [x] `T.INV` — t inverse [T3]
 - [x] `T.INV.2T` — t inverse two-tailed [T3]
-- [ ] `T.TEST` — t test [T3]
+- [x] `T.TEST` — t test [T3]
 - [x] `Z.TEST` — z test [T3]
 - [x] `CONFIDENCE.NORM` — normal confidence interval [T3]
 - [x] `CONFIDENCE.T` — t confidence interval [T3]
@@ -289,9 +289,9 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [ ] `TEXTSPLIT` — split to array [DA]
 - [x] `ARRAYTOTEXT` — array→text [T3]
 - [x] `VALUETOTEXT` — value→text [T3]
-- [ ] `REGEXTEST` — regex match test [T3]
-- [ ] `REGEXEXTRACT` — regex extract [T3]
-- [ ] `REGEXREPLACE` — regex replace [T3]
+- [x] `REGEXTEST` — regex match test [T3]
+- [x] `REGEXEXTRACT` — regex extract [T3]
+- [x] `REGEXREPLACE` — regex replace [T3]
 - [x] `LEFTB` — leftmost bytes (DBCS) [T3]
 - [x] `RIGHTB` — rightmost bytes (DBCS) [T3]
 - [x] `MIDB` — substring by bytes (DBCS) [T3]
@@ -299,12 +299,12 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `FINDB` — locate by bytes (DBCS) [T3]
 - [x] `SEARCHB` — locate by bytes (DBCS) [T3]
 - [x] `REPLACEB` — replace by bytes (DBCS) [T3]
-- [ ] `ASC` — full-width→half-width [EXT]
-- [ ] `DBCS` — half-width→full-width [EXT]
-- [ ] `PHONETIC` — extract furigana [EXT]
-- [ ] `BAHTTEXT` — number→Thai baht text [EXT]
-- [ ] `DETECTLANGUAGE` — detect language [EXT]
-- [ ] `TRANSLATE` — machine translate [EXT]
+- [x] `ASC` — full-width→half-width [EXT]
+- [x] `DBCS` — half-width→full-width [EXT]
+- [x] `PHONETIC` — extract furigana [EXT]
+- [x] `BAHTTEXT` — number→Thai baht text [EXT]
+- [x] `DETECTLANGUAGE` — detect language [EXT]
+- [x] `TRANSLATE` — machine translate [EXT]
 
 ## Lookup & Reference (~40)
 
@@ -344,9 +344,9 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [ ] `CHOOSECOLS` — pick columns [DA]
 - [ ] `TRIMRANGE` — trim blank edges [DA]
 - [x] `GETPIVOTDATA` — read pivot table [EXT]
-- [ ] `GROUPBY` — group/aggregate array [DA] [EXT]
-- [ ] `PIVOTBY` — pivot array [DA] [EXT]
-- [ ] `IMAGE` — image from URL [EXT]
+- [x] `GROUPBY` — group/aggregate array [DA] [EXT]
+- [x] `PIVOTBY` — pivot array [DA] [EXT]
+- [x] `IMAGE` — image from URL [EXT]
 - [x] `RTD` — real-time data [EXT]
 
 ## Date & Time (25)
@@ -458,7 +458,7 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `INFO` — environment info [T3] (volatile)
 - [x] `SHEET` — sheet number [T3]
 - [x] `SHEETS` — count sheets [T3]
-- [ ] `STOCKHISTORY` — historical stock data [EXT]
+- [x] `STOCKHISTORY` — historical stock data [EXT]
 
 ## Engineering (~54)
 
@@ -505,7 +505,7 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `IMCOSH` — complex cosh [T3]
 - [x] `IMSEC` — complex secant [T3]
 - [x] `IMCSC` — complex cosecant [T3]
-- [ ] `IMCOT` — complex cotangent [T3]
+- [x] `IMCOT` — complex cotangent [T3]
 - [x] `IMSECH` — complex hyperbolic secant [T3]
 - [x] `IMCSCH` — complex hyperbolic cosecant [T3]
 - [x] `ERF` — error function [T3]
@@ -565,13 +565,13 @@ Implement each as a thin alias delegating to its modern replacement (parity-test
 - [ ] `WEIBULL` → `WEIBULL.DIST`
 - [ ] `CHIDIST` → `CHISQ.DIST.RT`
 - [ ] `CHIINV` → `CHISQ.INV.RT`
-- [ ] `CHITEST` → `CHISQ.TEST`
+- [x] `CHITEST` → `CHISQ.TEST`
 - [ ] `FDIST` → `F.DIST.RT`
 - [ ] `FINV` → `F.INV.RT`
-- [ ] `FTEST` → `F.TEST`
+- [x] `FTEST` → `F.TEST`
 - [ ] `TDIST` → `T.DIST.2T` / `T.DIST.RT` (tails arg)
 - [ ] `TINV` → `T.INV.2T`
-- [ ] `TTEST` → `T.TEST`
+- [x] `TTEST` → `T.TEST`
 - [ ] `ZTEST` → `Z.TEST`
 - [ ] `CONFIDENCE` → `CONFIDENCE.NORM`
 - [ ] `CRITBINOM` → `BINOM.INV`
@@ -600,8 +600,8 @@ Require network access — gate behind a feature/flag; default to `#VALUE!`/unsu
 
 ## User-defined / Add-in (3) — out of scope
 
-- [ ] `CALL` — call DLL/code resource [EXT] (XLL infra — not supported)
-- [ ] `REGISTER.ID` — registered function ID [EXT] (XLL infra — not supported)
+- [x] `CALL` — call DLL/code resource [EXT] (XLL infra — not supported)
+- [x] `REGISTER.ID` — registered function ID [EXT] (XLL infra — not supported)
 - [x] `EUROCONVERT` — euro currency conversion [T3] (fixed legacy rates — implementable)
 
 ---

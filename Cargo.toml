@@ -31,6 +31,8 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 encoding_rs = "0.8"
 thiserror = "2"
 anyhow = "1"
+# Excel REGEX* worksheet functions (REGEXTEST/REGEXEXTRACT/REGEXREPLACE).
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 
 # optional (feature-gated UI/CLI)
 clap = { version = "4", features = ["derive"], optional = true }

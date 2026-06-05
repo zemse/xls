@@ -73,6 +73,7 @@ pub fn register(r: &mut Registry) {
     r.add("IMSIN", 1, 1, false, imsin);
     r.add("IMCOS", 1, 1, false, imcos);
     r.add("IMTAN", 1, 1, false, imtan);
+    r.add("IMCOT", 1, 1, false, imcot);
     r.add("IMSINH", 1, 1, false, imsinh);
     r.add("IMCOSH", 1, 1, false, imcosh);
     r.add("IMSEC", 1, 1, false, imsec);
@@ -1174,6 +1175,21 @@ fn imtan(_: &mut dyn Context, args: &[Value]) -> Value {
             let sin_c = Complex::new(c.re.sin() * c.im.cosh(), c.re.cos() * c.im.sinh());
             let cos_c = Complex::new(c.re.cos() * c.im.cosh(), -c.re.sin() * c.im.sinh());
             match sin_c.div(&cos_c) {
+                Some(r) => complex_val(r, s),
+                None => Value::Error(CellError::Div0),
+            }
+        }
+        Err(e) => Value::Error(e),
+    }
+}
+
+fn imcot(_: &mut dyn Context, args: &[Value]) -> Value {
+    match parse_complex_arg(args, 0) {
+        Ok((c, s)) => {
+            // cot(a+bi) = cos(a+bi)/sin(a+bi)
+            let sin_c = Complex::new(c.re.sin() * c.im.cosh(), c.re.cos() * c.im.sinh());
+            let cos_c = Complex::new(c.re.cos() * c.im.cosh(), -c.re.sin() * c.im.sinh());
+            match cos_c.div(&sin_c) {
                 Some(r) => complex_val(r, s),
                 None => Value::Error(CellError::Div0),
             }

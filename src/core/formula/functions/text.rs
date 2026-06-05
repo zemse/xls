@@ -67,6 +67,169 @@ pub fn register(r: &mut Registry) {
     r.add("TEXTAFTER", 2, 6, false, textafter);
     r.add("VALUETOTEXT", 1, 2, false, valuetotext);
     r.add("ARRAYTOTEXT", 1, 2, false, arraytotext);
+
+    // ── Regular expressions (Excel 365). PARITY: backed by the `regex` crate
+    // (RE2 syntax), so backreferences/lookaround in a pattern are unsupported.
+    r.add("REGEXTEST", 2, 3, false, regextest);
+    r.add("REGEXEXTRACT", 2, 4, false, regexextract);
+    r.add("REGEXREPLACE", 3, 5, false, regexreplace);
+}
+
+/// Compile a pattern, honoring Excel's case-insensitivity flag (0 = sensitive,
+/// non-zero = insensitive). Returns `#VALUE!` for an invalid/unsupported pattern.
+fn build_regex(pattern: &str, case_insensitive: bool) -> Result<regex::Regex, CellError> {
+    regex::RegexBuilder::new(pattern)
+        .case_insensitive(case_insensitive)
+        .build()
+        .map_err(|_| CellError::Value)
+}
+
+fn ci_flag(args: &[Value], idx: usize) -> Result<bool, CellError> {
+    match args.get(idx) {
+        None | Some(Value::Empty) => Ok(false),
+        Some(v) => Ok(to_number(v)? != 0.0),
+    }
+}
+
+fn regextest(_: &mut dyn Context, args: &[Value]) -> Value {
+    let text = match to_text(&args[0]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let pat = match to_text(&args[1]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let ci = match ci_flag(args, 2) {
+        Ok(b) => b,
+        Err(e) => return Value::Error(e),
+    };
+    match build_regex(&pat, ci) {
+        Ok(re) => Value::Bool(re.is_match(&text)),
+        Err(e) => Value::Error(e),
+    }
+}
+
+fn regexextract(_: &mut dyn Context, args: &[Value]) -> Value {
+    let text = match to_text(&args[0]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let pat = match to_text(&args[1]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    // return_mode: 0 = first match (default), 1 = all matches, 2 = capture groups
+    let mode = match args.get(2) {
+        None | Some(Value::Empty) => 0,
+        Some(v) => match to_number(v) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        },
+    };
+    let ci = match ci_flag(args, 3) {
+        Ok(b) => b,
+        Err(e) => return Value::Error(e),
+    };
+    let re = match build_regex(&pat, ci) {
+        Ok(re) => re,
+        Err(e) => return Value::Error(e),
+    };
+    match mode {
+        0 => match re.find(&text) {
+            Some(m) => Value::Text(m.as_str().to_string()),
+            None => Value::Error(CellError::NA),
+        },
+        1 => {
+            let matches: Vec<Value> = re
+                .find_iter(&text)
+                .map(|m| Value::Text(m.as_str().to_string()))
+                .collect();
+            if matches.is_empty() {
+                return Value::Error(CellError::NA);
+            }
+            let n = matches.len();
+            Value::Array(crate::core::formula::value::Array::new(n, 1, matches))
+        }
+        2 => match re.captures(&text) {
+            Some(caps) => {
+                let groups: Vec<Value> = caps
+                    .iter()
+                    .skip(1)
+                    .map(|g| {
+                        g.map(|m| Value::Text(m.as_str().to_string()))
+                            .unwrap_or(Value::Empty)
+                    })
+                    .collect();
+                if groups.is_empty() {
+                    Value::Text(
+                        caps.get(0)
+                            .map(|m| m.as_str().to_string())
+                            .unwrap_or_default(),
+                    )
+                } else {
+                    let n = groups.len();
+                    Value::Array(crate::core::formula::value::Array::new(1, n, groups))
+                }
+            }
+            None => Value::Error(CellError::NA),
+        },
+        _ => Value::Error(CellError::Value),
+    }
+}
+
+fn regexreplace(_: &mut dyn Context, args: &[Value]) -> Value {
+    let text = match to_text(&args[0]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let pat = match to_text(&args[1]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let repl = match to_text(&args[2]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    // occurrence: 0 (default) = replace all; N = replace only the Nth match.
+    let occurrence = match args.get(3) {
+        None | Some(Value::Empty) => 0,
+        Some(v) => match to_number(v) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        },
+    };
+    let ci = match ci_flag(args, 4) {
+        Ok(b) => b,
+        Err(e) => return Value::Error(e),
+    };
+    if occurrence < 0 {
+        return Value::Error(CellError::Value);
+    }
+    let re = match build_regex(&pat, ci) {
+        Ok(re) => re,
+        Err(e) => return Value::Error(e),
+    };
+    let out = if occurrence == 0 {
+        re.replace_all(&text, repl.as_str()).into_owned()
+    } else {
+        // Replace only the Nth (1-based) occurrence.
+        let mut count = 0;
+        re.replace_all(&text, |caps: &regex::Captures| {
+            count += 1;
+            if count == occurrence {
+                let mut s = String::new();
+                caps.expand(&repl, &mut s);
+                s
+            } else {
+                caps.get(0)
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default()
+            }
+        })
+        .into_owned()
+    };
+    Value::Text(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -1055,6 +1218,78 @@ fn arraytotext(ctx: &mut dyn Context, args: &[Value]) -> Value {
 mod tests {
     use super::*;
     use crate::core::formula::functions::testutil::TestCtx;
+
+    // --- regex --------------------------------------------------------------
+
+    #[test]
+    fn regex_functions() {
+        let mut c = TestCtx::new();
+        // REGEXTEST
+        assert_eq!(
+            regextest(
+                &mut c,
+                &[Value::Text("abc123".into()), Value::Text(r"\d+".into())]
+            ),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            regextest(
+                &mut c,
+                &[
+                    Value::Text("ABC".into()),
+                    Value::Text("abc".into()),
+                    Value::Number(1.0)
+                ]
+            ),
+            Value::Bool(true)
+        );
+        // invalid pattern → #VALUE!
+        assert_eq!(
+            regextest(&mut c, &[Value::Text("x".into()), Value::Text("(".into())]),
+            Value::Error(CellError::Value)
+        );
+        // REGEXEXTRACT first match
+        assert_eq!(
+            regexextract(
+                &mut c,
+                &[Value::Text("id=42;".into()), Value::Text(r"\d+".into())]
+            ),
+            Value::Text("42".into())
+        );
+        // no match → #N/A
+        assert_eq!(
+            regexextract(
+                &mut c,
+                &[Value::Text("abc".into()), Value::Text(r"\d+".into())]
+            ),
+            Value::Error(CellError::NA)
+        );
+        // REGEXREPLACE all, with backref
+        assert_eq!(
+            regexreplace(
+                &mut c,
+                &[
+                    Value::Text("a1b2".into()),
+                    Value::Text(r"(\d)".into()),
+                    Value::Text("[$1]".into())
+                ]
+            ),
+            Value::Text("a[1]b[2]".into())
+        );
+        // REGEXREPLACE only 2nd occurrence
+        assert_eq!(
+            regexreplace(
+                &mut c,
+                &[
+                    Value::Text("x-x-x".into()),
+                    Value::Text("x".into()),
+                    Value::Text("Y".into()),
+                    Value::Number(2.0)
+                ]
+            ),
+            Value::Text("x-Y-x".into())
+        );
+    }
 
     // --- concat / concatenate -----------------------------------------------
 

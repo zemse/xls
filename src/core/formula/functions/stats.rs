@@ -152,6 +152,14 @@ pub fn register(r: &mut Registry) {
     r.add("SKEW.P", 1, VARIADIC, false, skew_p);
     r.add("STEYX", 2, 2, false, steyx);
 
+    // Hypothesis tests
+    r.add("CHISQ.TEST", 2, 2, false, chisq_test);
+    r.add("CHITEST", 2, 2, false, chisq_test); // legacy alias
+    r.add("F.TEST", 2, 2, false, f_test);
+    r.add("FTEST", 2, 2, false, f_test); // legacy alias
+    r.add("T.TEST", 4, 4, false, t_test);
+    r.add("TTEST", 4, 4, false, t_test); // legacy alias
+
     // Array regression functions
     r.add("FREQUENCY", 2, 2, false, frequency);
     r.add("TREND", 1, 4, false, trend);
@@ -2790,6 +2798,200 @@ fn forecast_ets_na(_: &mut dyn Context, _args: &[Value]) -> Value {
 }
 
 // ---------------------------------------------------------------------------
+// Hypothesis tests
+// ---------------------------------------------------------------------------
+
+/// Materialize an argument into a numeric matrix `(rows, cols, data)` in
+/// row-major order. Non-numeric cells become NaN.
+fn numeric_matrix(ctx: &mut dyn Context, v: &Value) -> Option<(usize, usize, Vec<f64>)> {
+    let arr = match v {
+        Value::Ref(r) => ctx.ref_to_array(*r),
+        Value::Array(a) => a.clone(),
+        other => crate::core::formula::value::Array::scalar(other.clone()),
+    };
+    let data: Vec<f64> = arr
+        .data
+        .iter()
+        .map(|c| match c {
+            Value::Number(n) => *n,
+            Value::Bool(b) => {
+                if *b {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            _ => f64::NAN,
+        })
+        .collect();
+    Some((arr.rows, arr.cols, data))
+}
+
+/// One-tailed upper survival function P(X >= x) for the F distribution.
+fn f_sf(x: f64, d1: f64, d2: f64) -> f64 {
+    if x <= 0.0 {
+        return 1.0;
+    }
+    regularized_incomplete_beta(d2 / (d2 + d1 * x), d2 / 2.0, d1 / 2.0)
+}
+
+/// One-tailed upper survival function P(T >= t) for Student's t (t >= 0).
+fn t_sf(t: f64, df: f64) -> f64 {
+    let t = t.abs();
+    0.5 * regularized_incomplete_beta(df / (df + t * t), df / 2.0, 0.5)
+}
+
+/// CHISQ.TEST — chi-squared test of independence between an observed and an
+/// expected range. Returns the right-tail p-value.
+fn chisq_test(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let Some((ar, ac, actual)) = numeric_matrix(ctx, &args[0]) else {
+        return Value::Error(CellError::Value);
+    };
+    let Some((er, ec, expected)) = numeric_matrix(ctx, &args[1]) else {
+        return Value::Error(CellError::Value);
+    };
+    if ar != er || ac != ec || actual.is_empty() {
+        return Value::Error(CellError::NA);
+    }
+    let mut chi = 0.0;
+    let mut count = 0usize;
+    for (a, e) in actual.iter().zip(expected.iter()) {
+        if a.is_nan() || e.is_nan() {
+            continue;
+        }
+        if *e == 0.0 {
+            return Value::Error(CellError::Div0);
+        }
+        chi += (a - e) * (a - e) / e;
+        count += 1;
+    }
+    if count == 0 {
+        return Value::Error(CellError::NA);
+    }
+    // Degrees of freedom: (r-1)(c-1) for a 2D table, else n-1 for a vector.
+    let df = if ar > 1 && ac > 1 {
+        ((ar - 1) * (ac - 1)) as f64
+    } else {
+        (count - 1) as f64
+    };
+    if df <= 0.0 {
+        return Value::Error(CellError::Div0);
+    }
+    Value::Number(1.0 - chisq_cdf(chi, df))
+}
+
+/// F.TEST — two-tailed probability that two samples' variances are equal.
+fn f_test(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match collect_a(ctx, &args[0..1]) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let y = match collect_a(ctx, &args[1..2]) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    if x.len() < 2 || y.len() < 2 {
+        return Value::Error(CellError::Div0);
+    }
+    let v1 = match variance(&x, false) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let v2 = match variance(&y, false) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    if v1 == 0.0 || v2 == 0.0 {
+        return Value::Error(CellError::Div0);
+    }
+    let f = v1 / v2;
+    let df1 = (x.len() - 1) as f64;
+    let df2 = (y.len() - 1) as f64;
+    let mut p1 = f_sf(f, df1, df2);
+    if p1 > 0.5 {
+        p1 = 1.0 - p1;
+    }
+    Value::Number((2.0 * p1).min(1.0))
+}
+
+/// T.TEST — Student's t-test. `tails` ∈ {1,2}; `kind` ∈ {1 paired, 2 two-sample
+/// equal variance, 3 two-sample unequal variance (Welch)}.
+fn t_test(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match collect_a(ctx, &args[0..1]) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let y = match collect_a(ctx, &args[1..2]) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let tails = match to_number(&args[2]) {
+        Ok(n) => n.trunc() as i64,
+        Err(e) => return Value::Error(e),
+    };
+    let kind = match to_number(&args[3]) {
+        Ok(n) => n.trunc() as i64,
+        Err(e) => return Value::Error(e),
+    };
+    if tails != 1 && tails != 2 {
+        return Value::Error(CellError::Num);
+    }
+    let (t, df) = match kind {
+        1 => {
+            // Paired: requires equal-length samples.
+            if x.len() != y.len() || x.len() < 2 {
+                return Value::Error(CellError::NA);
+            }
+            let diffs: Vec<f64> = x.iter().zip(y.iter()).map(|(a, b)| a - b).collect();
+            let n = diffs.len() as f64;
+            let md = diffs.iter().sum::<f64>() / n;
+            let vd = match variance(&diffs, false) {
+                Ok(v) => v,
+                Err(e) => return Value::Error(e),
+            };
+            if vd == 0.0 {
+                return Value::Error(CellError::Div0);
+            }
+            (md / (vd / n).sqrt(), n - 1.0)
+        }
+        2 => {
+            // Two-sample, equal variance (pooled).
+            let (n1, n2) = (x.len() as f64, y.len() as f64);
+            if n1 < 2.0 || n2 < 2.0 {
+                return Value::Error(CellError::Div0);
+            }
+            let (m1, m2) = (x.iter().sum::<f64>() / n1, y.iter().sum::<f64>() / n2);
+            let v1 = variance(&x, false).unwrap_or(0.0);
+            let v2 = variance(&y, false).unwrap_or(0.0);
+            let sp = ((n1 - 1.0) * v1 + (n2 - 1.0) * v2) / (n1 + n2 - 2.0);
+            let se = (sp * (1.0 / n1 + 1.0 / n2)).sqrt();
+            if se == 0.0 {
+                return Value::Error(CellError::Div0);
+            }
+            ((m1 - m2) / se, n1 + n2 - 2.0)
+        }
+        3 => {
+            // Two-sample, unequal variance (Welch).
+            let (n1, n2) = (x.len() as f64, y.len() as f64);
+            if n1 < 2.0 || n2 < 2.0 {
+                return Value::Error(CellError::Div0);
+            }
+            let (m1, m2) = (x.iter().sum::<f64>() / n1, y.iter().sum::<f64>() / n2);
+            let v1 = variance(&x, false).unwrap_or(0.0);
+            let v2 = variance(&y, false).unwrap_or(0.0);
+            let s = v1 / n1 + v2 / n2;
+            if s == 0.0 {
+                return Value::Error(CellError::Div0);
+            }
+            let df = s * s / ((v1 / n1).powi(2) / (n1 - 1.0) + (v2 / n2).powi(2) / (n2 - 1.0));
+            ((m1 - m2) / s.sqrt(), df)
+        }
+        _ => return Value::Error(CellError::Num),
+    };
+    Value::Number((tails as f64 * t_sf(t, df)).min(1.0))
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -2800,6 +3002,81 @@ mod tests {
 
     fn ctx() -> TestCtx {
         TestCtx::new()
+    }
+
+    // ---- hypothesis tests --------------------------------------------------
+
+    #[test]
+    fn chisq_test_identical_is_one() {
+        // actual == expected → χ² = 0 → p = 1
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(10.0)),
+            (1, 0, Value::Number(20.0)),
+            (0, 1, Value::Number(10.0)),
+            (1, 1, Value::Number(20.0)),
+        ]);
+        let r = chisq_test(&mut c, &[rng(0, 0, 1, 0), rng(0, 1, 1, 1)]);
+        match r {
+            Value::Number(p) => assert!((p - 1.0).abs() < 1e-9, "got {p}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn f_test_equal_variance() {
+        // identical samples → F = 1 → two-tailed p = 1
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(1.0)),
+            (1, 0, Value::Number(2.0)),
+            (2, 0, Value::Number(3.0)),
+            (0, 1, Value::Number(1.0)),
+            (1, 1, Value::Number(2.0)),
+            (2, 1, Value::Number(3.0)),
+        ]);
+        let r = f_test(&mut c, &[rng(0, 0, 2, 0), rng(0, 1, 2, 1)]);
+        match r {
+            Value::Number(p) => assert!((p - 1.0).abs() < 1e-6, "got {p}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn t_test_identical_samples() {
+        // mean difference 0 (diffs [-2,2,0]) but nonzero variance → t = 0 → p = 1
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(5.0)),
+            (1, 0, Value::Number(7.0)),
+            (2, 0, Value::Number(9.0)),
+            (0, 1, Value::Number(7.0)),
+            (1, 1, Value::Number(5.0)),
+            (2, 1, Value::Number(9.0)),
+        ]);
+        let r = t_test(
+            &mut c,
+            &[
+                rng(0, 0, 2, 0),
+                rng(0, 1, 2, 1),
+                Value::Number(2.0),
+                Value::Number(1.0),
+            ],
+        );
+        match r {
+            Value::Number(p) => assert!((p - 1.0).abs() < 1e-9, "got {p}"),
+            other => panic!("{other:?}"),
+        }
+        // wrong tails value → #NUM!
+        assert_eq!(
+            t_test(
+                &mut c,
+                &[
+                    rng(0, 0, 2, 0),
+                    rng(0, 1, 2, 1),
+                    Value::Number(3.0),
+                    Value::Number(1.0)
+                ]
+            ),
+            Value::Error(CellError::Num)
+        );
     }
 
     // ---- AVERAGE -----------------------------------------------------------
