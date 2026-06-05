@@ -159,7 +159,20 @@
 - [ ] Implement dirty cell tracking and incremental recalculation
 - [ ] Implement circular reference detection (DFS 3-color, Tarjan SCC)
 - [ ] Implement volatile function handling: always add to dirty set
-- [ ] **Function implementation is tracked exhaustively in [FUNCTIONS.md](FUNCTIONS.md)** — every one of Excel's ~480 functions is a checkbox there, grouped by Microsoft category, tagged by tier (`[T1]`/`[T2]`/`[T3]`), deferral (`[DA]` dynamic-array, `[LAMBDA]`), or unsupported (`[EXT]` cube/web/XLL/pivot). Implement **one function at a time** per the "definition of done" in that file: implement → coercion/error parity → fixture (inline KAT or workbook `.xlsx`) → test (≥3 cases) → parity note.
+### ⭐ Function implementation directions (READ FIRST)
+
+> **The complete catalog of all ~480 Excel functions lives in [FUNCTIONS.md](FUNCTIONS.md).** It is the single source of truth for formula coverage — every function is a checkbox there, grouped by Microsoft category and tagged by tier (`[T1]`/`[T2]`/`[T3]`), deferral (`[DA]` dynamic-array, `[LAMBDA]`), or unsupported (`[EXT]` cube/web/XLL/pivot/stock). Do not duplicate the list here; check functions off in FUNCTIONS.md as they land.
+
+Implement functions **one at a time**, in tier order. The per-function "definition of done" (mirrored from FUNCTIONS.md) — a function is only `[x]` when all of these pass:
+
+- [ ] **Implement** in `src/core/formula/functions/<category>.rs`, registered in the dispatch table by case-insensitive name, with correct arity validation
+- [ ] **Coercion** — argument type coercion (bool↔number, text↔number, empty→0/"") matches Excel exactly
+- [ ] **Errors** — error propagation and produced errors (`#VALUE!`/`#NUM!`/`#N/A`/…) match Excel exactly
+- [ ] **Fixture** — known-answer fixture exists: inline KAT `(formula, expected)` pairs by default, or a real-Excel `.xlsx` under `tests/fixtures/formulas/<FUNC>.xlsx` with JSON ground truth when behavior depends on cell layout/ranges/cross-sheet
+- [ ] **Test** — ≥3 cases asserted: a normal value, an edge case (empty/zero/boundary), and an error path
+- [ ] **Volatility** — volatile functions (RAND, NOW, OFFSET, INDIRECT, …) registered in the volatile set
+- [ ] **Parity note** — any intentional Excel deviation (precision, locale) recorded as a `// PARITY:` comment
+
 - [ ] Build the function dispatch registry: case-insensitive name → fn pointer, arity metadata, volatile flag set
 - [ ] Tier 1 (MVP, 30 fns) — see `[T1]` in FUNCTIONS.md; gate v0.1 on these
 - [ ] Tier 2 (essential, ~90 fns) — see `[T2]` in FUNCTIONS.md
