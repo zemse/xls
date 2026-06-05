@@ -201,6 +201,9 @@ pub fn write_csv<W: Write>(
     let mut w = csv::WriterBuilder::new()
         .delimiter(opts.delimiter)
         .terminator(terminator)
+        // Rows may be ragged because trailing empty cells are trimmed for
+        // compactness; allow varying field counts.
+        .flexible(true)
         .from_writer(writer);
 
     let (max_row, max_col) = sheet.dimensions();
@@ -272,5 +275,20 @@ mod tests {
         write_csv(&wb, 0, &mut out, &CsvWriteOptions::default()).unwrap();
         let s = String::from_utf8(out).unwrap();
         assert_eq!(s, "x,y\n1,2\n3,4\n");
+    }
+
+    #[test]
+    fn write_ragged_rows() {
+        // A row whose trailing cell is empty produces fewer fields than its
+        // neighbours; the writer must allow that rather than erroring.
+        let mut wb = Workbook::new();
+        let s = wb.sheet_mut(0).unwrap();
+        s.set(0, 0, Cell::Number(1.0));
+        s.set(0, 1, Cell::Number(2.0));
+        s.set(0, 2, Cell::Number(3.0));
+        s.set(1, 0, Cell::Number(4.0)); // row 1 has only column A
+        let mut out = Vec::new();
+        write_csv(&wb, 0, &mut out, &CsvWriteOptions::default()).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "1,2,3\n4\n");
     }
 }
