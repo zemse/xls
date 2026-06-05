@@ -67,22 +67,12 @@ impl Cell {
 }
 
 /// Column metadata (width / hidden state).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ColInfo {
     /// Width in character units (Excel's measure). `None` means default.
     pub width: Option<f64>,
     pub hidden: bool,
     pub style: Option<u32>,
-}
-
-impl Default for ColInfo {
-    fn default() -> Self {
-        ColInfo {
-            width: None,
-            hidden: false,
-            style: None,
-        }
-    }
 }
 
 /// Row metadata (height / hidden state).
@@ -314,14 +304,12 @@ impl Workbook {
         let value = sheet.value(row, col);
         match value {
             CellValue::Number(n) => {
-                if let Some(style_idx) = sheet.style_at(row, col) {
-                    if let Some(style) = self.styles.get(style_idx) {
-                        if !style.number_format.is_empty()
-                            && !style.number_format.eq_ignore_ascii_case("general")
-                        {
-                            return numfmt::format_value(n, &style.number_format, self.date_system);
-                        }
-                    }
+                if let Some(style_idx) = sheet.style_at(row, col)
+                    && let Some(style) = self.styles.get(style_idx)
+                    && !style.number_format.is_empty()
+                    && !style.number_format.eq_ignore_ascii_case("general")
+                {
+                    return numfmt::format_value(n, &style.number_format, self.date_system);
                 }
                 super::value::format_number_general(n)
             }

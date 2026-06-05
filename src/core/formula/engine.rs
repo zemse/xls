@@ -210,10 +210,10 @@ fn write_cached(
     col: u32,
     value: crate::core::value::CellValue,
 ) {
-    if let Some(sheet) = wb.sheets.get_mut(si) {
-        if let Some(Cell::Formula { cached, .. }) = sheet.cells.get_mut(&(row, col)) {
-            *cached = value;
-        }
+    if let Some(sheet) = wb.sheets.get_mut(si)
+        && let Some(Cell::Formula { cached, .. }) = sheet.cells.get_mut(&(row, col))
+    {
+        *cached = value;
     }
 }
 

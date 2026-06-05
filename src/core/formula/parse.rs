@@ -584,12 +584,12 @@ impl Parser {
     fn finish_ref(&mut self, sheet: SheetSpec, first: RefAtom) -> Result<Expr, String> {
         if matches!(self.peek(), Some(Tok::Colon)) {
             // Look ahead: is the next token another reference atom?
-            if let Some(second_tok) = self.toks.get(self.pos + 1).map(|s| s.tok.clone()) {
-                if let Some(second) = atom_from_tok(&second_tok) {
-                    self.pos += 2; // consume ':' and the atom
-                    let (start, end) = resolve_range(first, second);
-                    return Ok(Expr::Ref(Reference::range(sheet, start, end)));
-                }
+            if let Some(second_tok) = self.toks.get(self.pos + 1).map(|s| s.tok.clone())
+                && let Some(second) = atom_from_tok(&second_tok)
+            {
+                self.pos += 2; // consume ':' and the atom
+                let (start, end) = resolve_range(first, second);
+                return Ok(Expr::Ref(Reference::range(sheet, start, end)));
             }
         }
         // single

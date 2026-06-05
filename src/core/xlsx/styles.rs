@@ -76,12 +76,11 @@ pub fn parse_styles(xml: &[u8]) -> Result<Vec<CellStyle>> {
                         if let Some(f) = cur_font.as_mut() {
                             apply_font_prop(f, &name, &e);
                         }
-                        if cur_border_edge.is_some() {
-                            if let (Some(b), Some(edge)) = (cur_border.as_mut(), cur_border_edge) {
-                                if name == "color" {
-                                    set_edge_color(b, edge, &e);
-                                }
-                            }
+                        if cur_border_edge.is_some()
+                            && let (Some(b), Some(edge)) = (cur_border.as_mut(), cur_border_edge)
+                            && name == "color"
+                        {
+                            set_edge_color(b, edge, &e);
                         }
                     }
                 }
@@ -92,10 +91,9 @@ pub fn parse_styles(xml: &[u8]) -> Result<Vec<CellStyle>> {
                     "numFmt" => {
                         if let (Some(id), Some(code)) =
                             (attr(&e, "numFmtId"), attr(&e, "formatCode"))
+                            && let Ok(id) = id.parse::<u16>()
                         {
-                            if let Ok(id) = id.parse::<u16>() {
-                                num_fmts.insert(id, code);
-                            }
+                            num_fmts.insert(id, code);
                         }
                     }
                     "xf" if in_cell_xfs => cell_xfs.push(parse_xf(&e)),
@@ -169,20 +167,20 @@ pub fn parse_styles(xml: &[u8]) -> Result<Vec<CellStyle>> {
     let mut out = Vec::with_capacity(cell_xfs.len());
     for xf in &cell_xfs {
         let mut style = CellStyle::default();
-        if let Some(fid) = xf.font_id {
-            if let Some(f) = fonts.get(fid) {
-                style.font = f.clone();
-            }
+        if let Some(fid) = xf.font_id
+            && let Some(f) = fonts.get(fid)
+        {
+            style.font = f.clone();
         }
-        if let Some(fid) = xf.fill_id {
-            if let Some(f) = fills.get(fid) {
-                style.fill = *f;
-            }
+        if let Some(fid) = xf.fill_id
+            && let Some(f) = fills.get(fid)
+        {
+            style.fill = *f;
         }
-        if let Some(bid) = xf.border_id {
-            if let Some(b) = borders.get(bid) {
-                style.borders = *b;
-            }
+        if let Some(bid) = xf.border_id
+            && let Some(b) = borders.get(bid)
+        {
+            style.borders = *b;
         }
         let nfid = xf.num_fmt_id.unwrap_or(0);
         style.number_format_id = Some(nfid);
@@ -289,10 +287,10 @@ fn bool_attr_default_true(e: &BytesStart) -> bool {
 }
 
 fn parse_color(e: &BytesStart) -> Color {
-    if let Some(rgb) = attr(e, "rgb") {
-        if let Ok(v) = u32::from_str_radix(rgb.trim(), 16) {
-            return Color::rgb(v);
-        }
+    if let Some(rgb) = attr(e, "rgb")
+        && let Ok(v) = u32::from_str_radix(rgb.trim(), 16)
+    {
+        return Color::rgb(v);
     }
     Color::AUTO
 }
@@ -507,21 +505,19 @@ fn number_format_id_for(
         return 0;
     }
     // Prefer a known builtin id if the original was a builtin.
-    if let Some(id) = st.number_format_id {
-        if id < FIRST_CUSTOM_NUMFMT_ID {
-            if let Some(bc) = builtin_format_code(id) {
-                if bc.eq_ignore_ascii_case(code) {
-                    return id;
-                }
-            }
-        }
+    if let Some(id) = st.number_format_id
+        && id < FIRST_CUSTOM_NUMFMT_ID
+        && let Some(bc) = builtin_format_code(id)
+        && bc.eq_ignore_ascii_case(code)
+    {
+        return id;
     }
     // Match against builtins by code.
     for id in 0u16..=49 {
-        if let Some(bc) = builtin_format_code(id) {
-            if bc == code {
-                return id;
-            }
+        if let Some(bc) = builtin_format_code(id)
+            && bc == code
+        {
+            return id;
         }
     }
     // Custom format.

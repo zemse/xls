@@ -363,7 +363,7 @@ impl<'a> Evaluator<'a> {
     }
 
     fn sf_ifs(&mut self, args: &[Expr]) -> Value {
-        if args.is_empty() || args.len() % 2 != 0 {
+        if args.is_empty() || !args.len().is_multiple_of(2) {
             return Value::Error(CellError::Value);
         }
         let mut i = 0;

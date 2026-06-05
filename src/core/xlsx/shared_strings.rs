@@ -46,10 +46,8 @@ pub fn parse_shared_strings(xml: &[u8]) -> Result<Vec<String>> {
                     _ => {}
                 }
             }
-            Event::Text(t) => {
-                if in_t {
-                    current.push_str(&t.unescape().unwrap_or_default());
-                }
+            Event::Text(t) if in_t => {
+                current.push_str(&t.unescape().unwrap_or_default());
             }
             _ => {}
         }

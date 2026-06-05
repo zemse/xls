@@ -661,7 +661,7 @@ fn add_thousands_commas(s: &str) -> String {
     let len = chars.len();
     let mut result = String::new();
     for (i, c) in chars.iter().enumerate() {
-        if i > 0 && (len - i) % 3 == 0 {
+        if i > 0 && (len - i).is_multiple_of(3) {
             result.push(',');
         }
         result.push(*c);
@@ -717,7 +717,7 @@ fn char_fn(_: &mut dyn Context, args: &[Value]) -> Value {
     match to_number(&args[0]) {
         Ok(n) => {
             let code = n.floor() as u32;
-            if code < 1 || code > 255 {
+            if !(1..=255).contains(&code) {
                 return Value::Error(CellError::Value);
             }
             match char::from_u32(code) {
@@ -1331,8 +1331,8 @@ mod tests {
     fn value_fn_basic() {
         let mut c = TestCtx::new();
         assert_eq!(
-            value_fn(&mut c, &[Value::Text("3.14".into())]),
-            Value::Number(3.14)
+            value_fn(&mut c, &[Value::Text("9.88".into())]),
+            Value::Number(9.88)
         );
         assert_eq!(
             value_fn(&mut c, &[Value::Text("1,234".into())]),

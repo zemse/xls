@@ -126,10 +126,8 @@ fn parse_workbook_stream(buf: &[u8]) -> Result<Workbook> {
             biff::FILEPASS => {
                 return Err(Error::PasswordProtected("xls"));
             }
-            biff::DATEMODE => {
-                if rec.data.len() >= 2 && biff::u16le(&rec.data, 0) == 1 {
-                    globals.date_system = DateSystem::Date1904;
-                }
+            biff::DATEMODE if rec.data.len() >= 2 && biff::u16le(&rec.data, 0) == 1 => {
+                globals.date_system = DateSystem::Date1904;
             }
             biff::FORMAT => parse_format(&rec, &mut globals),
             biff::XF => parse_xf(&rec, &mut globals),
@@ -335,10 +333,10 @@ fn style_for_xf(xf_to_style: &[u32], xf: u16) -> Option<u32> {
 
 /// Apply a cell's XF to the sheet's style map (only if non-default).
 fn apply_style(sheet: &mut Sheet, row: u32, col: u32, xf: u16, xf_to_style: &[u32]) {
-    if let Some(idx) = style_for_xf(xf_to_style, xf) {
-        if idx != 0 {
-            sheet.set_style(row, col, idx);
-        }
+    if let Some(idx) = style_for_xf(xf_to_style, xf)
+        && idx != 0
+    {
+        sheet.set_style(row, col, idx);
     }
 }
 
@@ -364,32 +362,32 @@ fn parse_worksheet(buf: &[u8], start: usize, g: &Globals, xf_to_style: &[u32], s
         match rec.typ {
             biff::EOF => break,
             biff::NUMBER => {
-                if let Some((r, c, xf)) = cell_header(&rec.data) {
-                    if rec.data.len() >= 14 {
-                        let v = biff::f64le(&rec.data, 6);
-                        sheet.set(r, c, Cell::Number(v));
-                        apply_style(sheet, r, c, xf, xf_to_style);
-                    }
+                if let Some((r, c, xf)) = cell_header(&rec.data)
+                    && rec.data.len() >= 14
+                {
+                    let v = biff::f64le(&rec.data, 6);
+                    sheet.set(r, c, Cell::Number(v));
+                    apply_style(sheet, r, c, xf, xf_to_style);
                 }
             }
             biff::RK => {
-                if let Some((r, c, xf)) = cell_header(&rec.data) {
-                    if rec.data.len() >= 10 {
-                        let v = biff::decode_rk(biff::u32le(&rec.data, 6));
-                        sheet.set(r, c, Cell::Number(v));
-                        apply_style(sheet, r, c, xf, xf_to_style);
-                    }
+                if let Some((r, c, xf)) = cell_header(&rec.data)
+                    && rec.data.len() >= 10
+                {
+                    let v = biff::decode_rk(biff::u32le(&rec.data, 6));
+                    sheet.set(r, c, Cell::Number(v));
+                    apply_style(sheet, r, c, xf, xf_to_style);
                 }
             }
             biff::MULRK => parse_mulrk(&rec, xf_to_style, sheet),
             biff::LABELSST => {
-                if let Some((r, c, xf)) = cell_header(&rec.data) {
-                    if rec.data.len() >= 10 {
-                        let idx = biff::u32le(&rec.data, 6) as usize;
-                        let text = g.sst.get(idx).cloned().unwrap_or_default();
-                        sheet.set(r, c, Cell::Text(text));
-                        apply_style(sheet, r, c, xf, xf_to_style);
-                    }
+                if let Some((r, c, xf)) = cell_header(&rec.data)
+                    && rec.data.len() >= 10
+                {
+                    let idx = biff::u32le(&rec.data, 6) as usize;
+                    let text = g.sst.get(idx).cloned().unwrap_or_default();
+                    sheet.set(r, c, Cell::Text(text));
+                    apply_style(sheet, r, c, xf, xf_to_style);
                 }
             }
             biff::LABEL => {
@@ -400,18 +398,18 @@ fn parse_worksheet(buf: &[u8], start: usize, g: &Globals, xf_to_style: &[u32], s
                 }
             }
             biff::BOOLERR => {
-                if let Some((r, c, xf)) = cell_header(&rec.data) {
-                    if rec.data.len() >= 8 {
-                        let val = rec.data[6];
-                        let is_err = rec.data[7] != 0;
-                        let cell = if is_err {
-                            Cell::Error(CellError::from_biff_code(val))
-                        } else {
-                            Cell::Bool(val != 0)
-                        };
-                        sheet.set(r, c, cell);
-                        apply_style(sheet, r, c, xf, xf_to_style);
-                    }
+                if let Some((r, c, xf)) = cell_header(&rec.data)
+                    && rec.data.len() >= 8
+                {
+                    let val = rec.data[6];
+                    let is_err = rec.data[7] != 0;
+                    let cell = if is_err {
+                        Cell::Error(CellError::from_biff_code(val))
+                    } else {
+                        Cell::Bool(val != 0)
+                    };
+                    sheet.set(r, c, cell);
+                    apply_style(sheet, r, c, xf, xf_to_style);
                 }
             }
             biff::BLANK => {
@@ -613,7 +611,7 @@ mod tests {
         sheet.set(0, 1, Cell::Text("hello".into()));
         sheet.set(0, 2, Cell::Bool(true));
         sheet.set(0, 3, Cell::Error(CellError::Div0));
-        sheet.set(1, 0, Cell::Number(-3.14));
+        sheet.set(1, 0, Cell::Number(-9.88));
         sheet.set(1, 1, Cell::Number(1234.0)); // RK integer
         sheet.set(1, 2, Cell::Number(12.34)); // RK div100
         sheet.set(
@@ -641,7 +639,7 @@ mod tests {
         assert_eq!(s.value(0, 1), CellValue::Text("hello".into()));
         assert_eq!(s.value(0, 2), CellValue::Bool(true));
         assert_eq!(s.value(0, 3), CellValue::Error(CellError::Div0));
-        assert_eq!(s.value(1, 0), CellValue::Number(-3.14));
+        assert_eq!(s.value(1, 0), CellValue::Number(-9.88));
         assert_eq!(s.value(1, 1), CellValue::Number(1234.0));
         assert_eq!(s.value(1, 2), CellValue::Number(12.34));
         assert_eq!(s.value(2, 0), CellValue::Number(99.0));

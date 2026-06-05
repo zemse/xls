@@ -35,7 +35,7 @@ impl<'a> SstCursor<'a> {
 
     /// Is `pos` exactly at (or past) the next continue boundary?
     fn at_break(&self) -> bool {
-        self.breaks.iter().any(|&b| b == self.pos)
+        self.breaks.contains(&self.pos)
     }
 
     fn remaining(&self) -> usize {

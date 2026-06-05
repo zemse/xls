@@ -150,7 +150,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             #[cfg(feature = "tui")]
             {
                 crate::tui::run(wb)?;
-                return Ok(ExitCode::SUCCESS);
+                Ok(ExitCode::SUCCESS)
             }
             #[cfg(not(feature = "tui"))]
             {

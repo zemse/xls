@@ -138,10 +138,10 @@ pub struct CellStyle {
 
 impl CellStyle {
     pub fn is_date(&self) -> bool {
-        if let Some(id) = self.number_format_id {
-            if super::numfmt::is_date_format_id(id, Some(&self.number_format)) {
-                return true;
-            }
+        if let Some(id) = self.number_format_id
+            && super::numfmt::is_date_format_id(id, Some(&self.number_format))
+        {
+            return true;
         }
         super::numfmt::is_date_format(&self.number_format)
     }

@@ -431,7 +431,7 @@ fn bitlshift(_: &mut dyn Context, args: &[Value]) -> Value {
         Ok(v) => v.trunc() as i32,
         Err(e) => return Value::Error(e),
     };
-    if n < -53 || n > 53 {
+    if !(-53..=53).contains(&n) {
         return Value::Error(CellError::Num);
     }
     let result = if n >= 0 {
@@ -451,7 +451,7 @@ fn bitrshift(_: &mut dyn Context, args: &[Value]) -> Value {
         Ok(v) => v.trunc() as i32,
         Err(e) => return Value::Error(e),
     };
-    if n < -53 || n > 53 {
+    if !(-53..=53).contains(&n) {
         return Value::Error(CellError::Num);
     }
     let result = if n >= 0 {
@@ -569,7 +569,7 @@ fn unit_to_si(unit: &str) -> Option<f64> {
         "c" => return Some(4.184), // thermochemical calorie
         "cal" => return Some(4.184),
         "eV" | "ev" => return Some(1.602_176_634e-19),
-        "HPh" | "hh" => return Some(2_684_519.537_696_172_8),
+        "HPh" | "hh" => return Some(2_684_519.537_696_173),
         "Wh" | "wh" => return Some(3600.0),
         "flb" => return Some(1.355_817_948_331_4),
         "BTU" | "btu" => return Some(1055.055_852_62),
@@ -633,10 +633,10 @@ fn resolve_unit(raw: &str) -> Option<f64> {
             let rest = &raw[first.len_utf8()..];
             (first, rest)
         };
-        if let Some(prefix_mul) = metric_prefix(prefix_char) {
-            if let Some(base_factor) = unit_to_si(rest) {
-                return Some(prefix_mul * base_factor);
-            }
+        if let Some(prefix_mul) = metric_prefix(prefix_char)
+            && let Some(base_factor) = unit_to_si(rest)
+        {
+            return Some(prefix_mul * base_factor);
         }
     }
     None
@@ -931,7 +931,7 @@ fn parse_complex(s: &str) -> Result<(Complex, char), CellError> {
     let mut i = 1usize; // skip potential leading sign
     while i < bytes.len() {
         let ch = bytes[i] as char;
-        if (ch == '+' || ch == '-') {
+        if ch == '+' || ch == '-' {
             // Make sure it's not an exponent sign
             let prev = bytes[i - 1] as char;
             if prev != 'e' && prev != 'E' {

@@ -366,7 +366,7 @@ fn write_worksheet(
         write_cell(out, row as u16, col as u16, xf, cell, sst_index);
     }
     // Styled empty cells not present in `cells` -> BLANK.
-    for (&(row, col), _) in &sheet.styles {
+    for &(row, col) in sheet.styles.keys() {
         if sheet.cells.contains_key(&(row, col)) {
             continue;
         }

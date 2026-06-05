@@ -154,10 +154,10 @@ fn infer_cell(field: &str) -> Cell {
     }
     // Number: must parse fully and not have leading zeros that matter (keep
     // strings like "007" or phone numbers as text).
-    if looks_numeric(field) {
-        if let Ok(n) = field.parse::<f64>() {
-            return Cell::Number(n);
-        }
+    if looks_numeric(field)
+        && let Ok(n) = field.parse::<f64>()
+    {
+        return Cell::Number(n);
     }
     // ISO date YYYY-MM-DD → store as a serial Number (date styling is applied
     // separately; here we keep the literal text to avoid losing the format when

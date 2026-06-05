@@ -269,7 +269,7 @@ fn sumif(ctx: &mut dyn Context, args: &[Value]) -> Value {
 
 fn sumifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
     // args: sum_range, (crit_range, crit)+
-    if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+    if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
         return Value::Error(CellError::Value);
     }
     let sum_range = flat(ctx, &args[0]);
@@ -286,10 +286,8 @@ fn sumifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
         let ok = pairs
             .iter()
             .all(|(rng, crit)| rng.get(idx).map(|c| crit.matches(c)).unwrap_or(false));
-        if ok {
-            if let Value::Number(x) = sv {
-                total += x;
-            }
+        if ok && let Value::Number(x) = sv {
+            total += x;
         }
     }
     Value::Number(total)
@@ -303,13 +301,7 @@ fn sumproduct(ctx: &mut dyn Context, args: &[Value]) -> Value {
                 .iter()
                 .map(|v| match v {
                     Value::Number(n) => *n,
-                    Value::Bool(b) => {
-                        if *b {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
+                    Value::Bool(b) if *b => 1.0,
                     _ => 0.0,
                 })
                 .collect()
@@ -688,7 +680,7 @@ fn atan2(_: &mut dyn Context, a: &[Value]) -> Value {
 fn fact(_: &mut dyn Context, a: &[Value]) -> Value {
     match n(a, 0) {
         Ok(x) => {
-            if x < 0.0 || x >= 171.0 {
+            if !(0.0..171.0).contains(&x) {
                 return Value::Error(CellError::Num);
             }
             let k = x.trunc() as u64;
@@ -1010,7 +1002,7 @@ fn roman(_: &mut dyn Context, a: &[Value]) -> Value {
 pub fn ln_gamma(x: f64) -> f64 {
     const G: f64 = 7.0;
     const C: [f64; 9] = [
-        0.999_999_999_999_809_93,
+        0.999_999_999_999_809_9,
         676.520_368_121_885_1,
         -1_259.139_216_722_402_8,
         771.323_428_777_653_1,
@@ -1077,8 +1069,8 @@ mod tests {
             Value::Number(-3.0)
         );
         assert_eq!(
-            round(&mut c, &[Value::Number(3.14159), Value::Number(2.0)]),
-            Value::Number(3.14)
+            round(&mut c, &[Value::Number(9.87654), Value::Number(2.0)]),
+            Value::Number(9.88)
         );
         assert_eq!(
             rounddown(&mut c, &[Value::Number(3.99), Value::Number(0.0)]),
@@ -1142,7 +1134,7 @@ mod tests {
     fn rand_in_range() {
         let mut c = TestCtx::new();
         for _ in 0..100 {
-            if let Value::Number(x) = (|| Value::Number(next_rand()))() {
+            if let Value::Number(x) = Value::Number(next_rand()) {
                 assert!((0.0..1.0).contains(&x));
             }
             let v = randbetween(&mut c, &[Value::Number(1.0), Value::Number(6.0)]);

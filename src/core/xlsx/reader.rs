@@ -165,10 +165,10 @@ fn parse_rels(xml: &[u8]) -> Result<HashMap<String, String>> {
         match reader.read_event_into(&mut buf)? {
             Event::Eof => break,
             Event::Empty(e) | Event::Start(e) => {
-                if local_name(&e) == "Relationship" {
-                    if let (Some(id), Some(target)) = (attr(&e, "Id"), attr(&e, "Target")) {
-                        map.insert(id, target);
-                    }
+                if local_name(&e) == "Relationship"
+                    && let (Some(id), Some(target)) = (attr(&e, "Id"), attr(&e, "Target"))
+                {
+                    map.insert(id, target);
                 }
             }
             _ => {}
@@ -230,10 +230,10 @@ fn parse_workbook(xml: &[u8]) -> Result<WorkbookInfo> {
                 let name = local_name(&e);
                 match name.as_str() {
                     "workbookPr" => {
-                        if let Some(v) = attr(&e, "date1904") {
-                            if v == "1" || v.eq_ignore_ascii_case("true") {
-                                date_system = DateSystem::Date1904;
-                            }
+                        if let Some(v) = attr(&e, "date1904")
+                            && (v == "1" || v.eq_ignore_ascii_case("true"))
+                        {
+                            date_system = DateSystem::Date1904;
                         }
                     }
                     "sheet" => {
@@ -264,23 +264,19 @@ fn parse_workbook(xml: &[u8]) -> Result<WorkbookInfo> {
                     _ => {}
                 }
             }
-            Event::Text(t) => {
-                if in_defined_name {
-                    cur_name_text.push_str(&t.unescape().unwrap_or_default());
-                }
+            Event::Text(t) if in_defined_name => {
+                cur_name_text.push_str(&t.unescape().unwrap_or_default());
             }
-            Event::End(e) => {
-                if local_name_end(&e) == "definedName" {
-                    if let Some((nm, scope, hidden)) = cur_name.take() {
-                        defined_names.push(DefinedName {
-                            name: nm,
-                            refers_to: std::mem::take(&mut cur_name_text),
-                            scope,
-                            hidden,
-                        });
-                    }
-                    in_defined_name = false;
+            Event::End(e) if local_name_end(&e) == "definedName" => {
+                if let Some((nm, scope, hidden)) = cur_name.take() {
+                    defined_names.push(DefinedName {
+                        name: nm,
+                        refers_to: std::mem::take(&mut cur_name_text),
+                        scope,
+                        hidden,
+                    });
                 }
+                in_defined_name = false;
             }
             _ => {}
         }
@@ -368,20 +364,17 @@ fn parse_worksheet(xml: &[u8], shared: &[String], xf_to_interned: &[u32]) -> Res
             Event::Empty(e) => {
                 let name = local_name(&e);
                 match name.as_str() {
-                    "col" => {
-                        if in_cols {
-                            parse_col(&e, &mut sheet);
-                        }
+                    "col" if in_cols => {
+                        parse_col(&e, &mut sheet);
                     }
                     "c" => {
                         // empty cell (likely style-only)
-                        if let Some((r, col)) = parse_cell_ref(&e, cur_row) {
-                            if let Some(si) = attr(&e, "s")
+                        if let Some((r, col)) = parse_cell_ref(&e, cur_row)
+                            && let Some(si) = attr(&e, "s")
                                 .and_then(|s| s.parse::<usize>().ok())
                                 .and_then(|xf| xf_to_interned.get(xf).copied())
-                            {
-                                sheet.set_style(r, col, si);
-                            }
+                        {
+                            sheet.set_style(r, col, si);
                         }
                     }
                     "f" => {
@@ -389,10 +382,10 @@ fn parse_worksheet(xml: &[u8], shared: &[String], xf_to_interned: &[u32]) -> Res
                         f_is_shared_member = true;
                     }
                     "mergeCell" => {
-                        if let Some(rstr) = attr(&e, "ref") {
-                            if let Some(range) = CellRange::parse_a1(&rstr) {
-                                sheet.merged.push(range);
-                            }
+                        if let Some(rstr) = attr(&e, "ref")
+                            && let Some(range) = CellRange::parse_a1(&rstr)
+                        {
+                            sheet.merged.push(range);
                         }
                     }
                     "pane" => parse_pane(&e, &mut sheet),
@@ -578,10 +571,8 @@ fn parse_core_props(xml: &[u8], meta: &mut Metadata) {
                 };
                 text.clear();
             }
-            Ok(Event::Text(t)) => {
-                if cur.is_some() {
-                    text.push_str(&t.unescape().unwrap_or_default());
-                }
+            Ok(Event::Text(t)) if cur.is_some() => {
+                text.push_str(&t.unescape().unwrap_or_default());
             }
             Ok(Event::End(_)) => {
                 if let Some(field) = cur.take() {
@@ -592,6 +583,44 @@ fn parse_core_props(xml: &[u8], meta: &mut Metadata) {
                             "author" => meta.author = Some(val),
                             "created" => meta.created = Some(val),
                             "modified" => meta.modified = Some(val),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+}
+
+fn parse_app_props(xml: &[u8], meta: &mut Metadata) {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    let mut buf = Vec::new();
+    let mut cur: Option<&'static str> = None;
+    let mut text = String::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Start(e)) => {
+                cur = match local_name(&e).as_str() {
+                    "Company" => Some("company"),
+                    "Application" => Some("application"),
+                    _ => None,
+                };
+                text.clear();
+            }
+            Ok(Event::Text(t)) if cur.is_some() => {
+                text.push_str(&t.unescape().unwrap_or_default());
+            }
+            Ok(Event::End(_)) => {
+                if let Some(field) = cur.take() {
+                    let val = std::mem::take(&mut text);
+                    if !val.is_empty() {
+                        match field {
+                            "company" => meta.company = Some(val),
+                            "application" => meta.application = Some(val),
                             _ => {}
                         }
                     }
@@ -800,45 +829,5 @@ mod tests {
         }
         let err = read(Cursor::new(buf)).unwrap_err();
         assert!(matches!(err, Error::PasswordProtected(_)));
-    }
-}
-
-fn parse_app_props(xml: &[u8], meta: &mut Metadata) {
-    let mut reader = Reader::from_reader(xml);
-    reader.config_mut().trim_text(false);
-    let mut buf = Vec::new();
-    let mut cur: Option<&'static str> = None;
-    let mut text = String::new();
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Eof) | Err(_) => break,
-            Ok(Event::Start(e)) => {
-                cur = match local_name(&e).as_str() {
-                    "Company" => Some("company"),
-                    "Application" => Some("application"),
-                    _ => None,
-                };
-                text.clear();
-            }
-            Ok(Event::Text(t)) => {
-                if cur.is_some() {
-                    text.push_str(&t.unescape().unwrap_or_default());
-                }
-            }
-            Ok(Event::End(_)) => {
-                if let Some(field) = cur.take() {
-                    let val = std::mem::take(&mut text);
-                    if !val.is_empty() {
-                        match field {
-                            "company" => meta.company = Some(val),
-                            "application" => meta.application = Some(val),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        buf.clear();
     }
 }

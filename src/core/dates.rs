@@ -12,18 +12,13 @@
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 /// Which date epoch a workbook uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DateSystem {
     /// 1900-based (Windows). Includes the fictional 1900-02-29 leap day.
+    #[default]
     Date1900,
     /// 1904-based (legacy Macintosh).
     Date1904,
-}
-
-impl Default for DateSystem {
-    fn default() -> Self {
-        DateSystem::Date1900
-    }
 }
 
 /// Days between the 1900 and 1904 epochs.

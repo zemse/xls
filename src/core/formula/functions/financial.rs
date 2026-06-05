@@ -167,7 +167,7 @@ fn pmt_core(rate: f64, nper: f64, pv: f64, fv: f64, typ: f64) -> f64 {
     if rate == 0.0 {
         -(pv + fv) / nper
     } else {
-        let factor = pv_factor(rate, nper, typ);
+        let _factor = pv_factor(rate, nper, typ);
         let rn = (1.0 + rate).powf(nper);
         -(pv * rn + fv) / ((1.0 + rate * typ) * (rn - 1.0) / rate)
     }
@@ -304,7 +304,7 @@ fn rate(_: &mut dyn Context, args: &[Value]) -> Value {
         Ok(v) => v,
         Err(e) => return err(e),
     };
-    let fv = match opt(args, 3, 0.0) {
+    let _fv = match opt(args, 3, 0.0) {
         Ok(v) => v,
         Err(e) => return err(e),
     };

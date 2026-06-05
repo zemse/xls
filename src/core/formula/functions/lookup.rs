@@ -46,11 +46,6 @@ fn scalar(ctx: &mut dyn Context, v: &Value) -> Value {
     }
 }
 
-/// Flatten a Value into a Vec<Value> in reading order.
-fn flat(ctx: &mut dyn Context, v: &Value) -> Vec<Value> {
-    ctx.flatten(v)
-}
-
 /// Materialise a range argument as an Array.
 fn to_array(ctx: &mut dyn Context, v: &Value) -> Array {
     match v {
@@ -848,10 +843,10 @@ fn xlookup(ctx: &mut dyn Context, args: &[Value]) -> Value {
                     _ => String::new(),
                 };
                 for (i, cell) in items.iter().enumerate() {
-                    if let Value::Text(s) = cell {
-                        if super::wildcard_match(&pat, &s.to_lowercase()) {
-                            return Some(i);
-                        }
+                    if let Value::Text(s) = cell
+                        && super::wildcard_match(&pat, &s.to_lowercase())
+                    {
+                        return Some(i);
                     }
                 }
                 None

@@ -105,11 +105,11 @@ fn build_shared_strings(wb: &Workbook) -> (Vec<String>, HashMap<String, usize>) 
     let mut index: HashMap<String, usize> = HashMap::new();
     for sheet in &wb.sheets {
         for cell in sheet.cells.values() {
-            if let Cell::Text(s) = cell {
-                if !index.contains_key(s) {
-                    index.insert(s.clone(), list.len());
-                    list.push(s.clone());
-                }
+            if let Cell::Text(s) = cell
+                && !index.contains_key(s)
+            {
+                index.insert(s.clone(), list.len());
+                list.push(s.clone());
             }
         }
     }

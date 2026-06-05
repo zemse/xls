@@ -231,7 +231,7 @@ fn averageif(ctx: &mut dyn Context, args: &[Value]) -> Value {
 
 fn averageifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
     // args: avg_range, (crit_range, crit)+
-    if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+    if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
         return Value::Error(CellError::Value);
     }
     let avg_range = flat(ctx, &args[0]);
@@ -249,11 +249,9 @@ fn averageifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
         let ok = pairs
             .iter()
             .all(|(rng, crit)| rng.get(idx).map(|c| crit.matches(c)).unwrap_or(false));
-        if ok {
-            if let Value::Number(x) = sv {
-                total += x;
-                cnt += 1;
-            }
+        if ok && let Value::Number(x) = sv {
+            total += x;
+            cnt += 1;
         }
     }
     if cnt == 0 {
@@ -327,7 +325,7 @@ fn countif(ctx: &mut dyn Context, args: &[Value]) -> Value {
 }
 
 fn countifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
-    if args.len() < 2 || args.len() % 2 != 0 {
+    if args.len() < 2 || !args.len().is_multiple_of(2) {
         return Value::Error(CellError::Value);
     }
     let mut pairs: Vec<(Vec<Value>, Criteria)> = Vec::new();
@@ -409,7 +407,7 @@ fn mina(ctx: &mut dyn Context, args: &[Value]) -> Value {
 
 fn maxifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
     // args: max_range, (crit_range, crit)+
-    if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+    if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
         return Value::Error(CellError::Value);
     }
     let max_range = flat(ctx, &args[0]);
@@ -427,11 +425,9 @@ fn maxifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
         let ok = pairs
             .iter()
             .all(|(rng, crit)| rng.get(idx).map(|c| crit.matches(c)).unwrap_or(false));
-        if ok {
-            if let Value::Number(x) = sv {
-                result = result.max(*x);
-                any = true;
-            }
+        if ok && let Value::Number(x) = sv {
+            result = result.max(*x);
+            any = true;
         }
     }
     Value::Number(if any { result } else { 0.0 })
@@ -439,7 +435,7 @@ fn maxifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
 
 fn minifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
     // args: min_range, (crit_range, crit)+
-    if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+    if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
         return Value::Error(CellError::Value);
     }
     let min_range = flat(ctx, &args[0]);
@@ -457,11 +453,9 @@ fn minifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
         let ok = pairs
             .iter()
             .all(|(rng, crit)| rng.get(idx).map(|c| crit.matches(c)).unwrap_or(false));
-        if ok {
-            if let Value::Number(x) = sv {
-                result = result.min(*x);
-                any = true;
-            }
+        if ok && let Value::Number(x) = sv {
+            result = result.min(*x);
+            any = true;
         }
     }
     Value::Number(if any { result } else { 0.0 })
@@ -1368,14 +1362,13 @@ fn beta_cf(x: f64, a: f64, b: f64) -> f64 {
     // Lentz's continued fraction method
     let lbeta = super::math::ln_gamma(a) + super::math::ln_gamma(b) - super::math::ln_gamma(a + b);
     let front = (a * x.ln() + b * (1.0 - x).ln() - lbeta).exp() / a;
-    let mut f = 1.0;
     let mut c = 1.0;
     let mut d = 1.0 - (a + b) * x / (a + 1.0);
     if d.abs() < 1e-30 {
         d = 1e-30;
     }
     d = 1.0 / d;
-    f = d;
+    let mut f = d;
     for m in 1..=200 {
         let mf = m as f64;
         // even step
@@ -1789,7 +1782,7 @@ mod tests {
     #[test]
     fn large_small() {
         let mut c = ctx();
-        let data = vec![
+        let data = [
             Value::Number(3.0),
             Value::Number(1.0),
             Value::Number(4.0),
@@ -2122,7 +2115,7 @@ mod tests {
     fn trimmean_basic() {
         let mut c = ctx();
         // TRIMMEAN({1,2,3,4,5,6,7,8,9,10}, 0.2) trims 1 from each end → mean(2..9)=5.5
-        let data: Vec<Value> = (1..=10).map(|i| Value::Number(i as f64)).collect();
+        let _data: Vec<Value> = (1..=10).map(|i| Value::Number(i as f64)).collect();
         if let Value::Number(v) = trimmean(
             &mut c,
             &[

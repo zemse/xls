@@ -8,9 +8,10 @@ use super::error::CellError;
 /// `Value` type (in `core::formula`) that additionally models arrays and range
 /// references. Anything stored on a [`crate::core::model::Cell`] reduces to one
 /// of these.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum CellValue {
     /// A genuinely empty cell.
+    #[default]
     Empty,
     Number(f64),
     Text(String),
@@ -47,12 +48,6 @@ impl CellValue {
             }
             CellValue::Error(e) => e.as_str().to_string(),
         }
-    }
-}
-
-impl Default for CellValue {
-    fn default() -> Self {
-        CellValue::Empty
     }
 }
 
