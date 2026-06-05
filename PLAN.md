@@ -9,15 +9,36 @@
 5. **Dynamic arrays:** Deferred to post-v1. CSE array formulas supported in v1. FILTER/SORT/UNIQUE/SEQUENCE and spill behavior come later.
 6. **Crate name:** `xls` — confirmed available on crates.io.
 7. **Formula coverage:** All standard Microsoft Excel functions, implemented in 3 priority tiers.
+8. **Single crate, not a workspace.** Ship exactly one publishable crate, `xls` (the binary). `core`/`cli`/`tui` are internal modules in `src/`, not separate crates. Reason: a binary that depends on local path crates cannot be published alone — cargo requires every path dependency to be published with a registry version, which would force publishing 4 crates. Module boundaries + Cargo features preserve the same dependency isolation (core never compiles UI deps) with one published artifact.
+9. **Feature gating:** `default = ["cli", "tui"]`. The `cli` feature pulls `clap`; the `tui` feature pulls `ratatui`, `crossterm`, `tui-textarea`, `arboard`. Core deps (`quick-xml`, `zip`, `cfb`, `csv`, `chrono`, `encoding_rs`, error crate) are always on. `default-features = false` yields a library exposing only `core`.
 
 ---
 
 ## Project Setup
 
-- [ ] Rename crate to `xls`, set up Cargo workspace: `xls-core`, `xls-tui`, `xls-cli`, root binary
+- [ ] Single crate `xls` with module layout under `src/` (no workspace):
+  ```
+  src/
+    main.rs        # thin entry: dispatch CLI vs TUI
+    lib.rs         # re-exports `core` for library consumers
+    core/          # data model, formula engine, file I/O — always compiled
+      mod.rs
+      model.rs     # Workbook, Sheet, Cell, CellStyle, addresses
+      formula/     # lexer, parser, evaluator, functions
+      xlsx/        # reader + writer
+      xls/         # reader + writer (BIFF8)
+      csv.rs       # reader + writer
+    cli/           # clap subcommands — behind `cli` feature
+      mod.rs
+    tui/           # ratatui UI — behind `tui` feature
+      mod.rs
+  ```
+- [ ] `Cargo.toml`: set `license = "MIT OR Apache-2.0"`, `authors = ["Soham Zemse <soham@zemse.in>"]`, `description`, `repository`, `keywords`, `categories`, and `include = [...]` (whitelist files to ship — verify with `cargo package --list`)
+- [ ] Define features: `default = ["cli", "tui"]`; `cli = ["dep:clap"]`; `tui = ["dep:ratatui", "dep:crossterm", "dep:tui-textarea", "dep:arboard"]`
+- [ ] Add core dependencies (always on): `quick-xml`, `zip`, `cfb`, `csv`, `chrono`, `encoding_rs`, `thiserror` (lib errors); `anyhow` for the binary front-end
+- [ ] Add optional dependencies (feature-gated, `optional = true`): `clap`, `ratatui`, `crossterm`, `tui-textarea`, `arboard`
 - [ ] Add CLAUDE.md with project conventions, build/test commands
-- [ ] Add dependencies: `quick-xml`, `zip`, `cfb`, `csv`, `ratatui`, `crossterm`, `clap`, `arboard`, `tui-textarea`, `chrono`, `encoding_rs`
-- [ ] Set up CI (GitHub Actions): build, test, clippy, fmt
+- [ ] Set up CI (GitHub Actions): build (all feature combos), test, clippy, fmt
 - [ ] Create `tests/fixtures/` directory structure: `xls/`, `xlsx/`, `csv/`
 
 ## Test Fixtures
@@ -29,7 +50,7 @@
 - [ ] Create handcrafted XLS/XLSX files with known values for round-trip testing
 - [ ] Add a LICENSES file documenting the source and license of each test fixture
 
-## Core Data Model (`xls-core`)
+## Core Data Model (`core` module)
 
 - [ ] Define `Workbook` struct: sheets vec, defined names, date system (1900/1904), metadata, opaque parts (charts/images/pivots as raw bytes for round-trip preservation)
 - [ ] Define `Sheet` struct: name, visibility, sparse cell storage (`HashMap<(u32, u16), Cell>`), column widths, row heights, merged ranges, frozen panes, opaque parts
@@ -144,7 +165,7 @@
 - [ ] Implement implicit intersection (`@` operator)
 - [ ] Write evaluation tests: known-answer tests for each function, edge cases, error propagation, cross-sheet formulas
 
-## TUI Application (`xls-tui`)
+## TUI Application (`tui` module — `tui` feature)
 
 - [ ] Set up ratatui + crossterm app scaffold: alternate screen, raw mode, event loop, graceful cleanup on panic
 - [ ] Enable mouse capture (SGR extended mode)
@@ -175,7 +196,7 @@
 - [ ] Implement auto-filter (show/hide rows matching criteria)
 - [ ] Test on macOS Terminal, iTerm2, WezTerm — verify mouse, colors, Unicode
 
-## CLI Application (`xls-cli`)
+## CLI Application (`cli` module — `cli` feature)
 
 - [ ] Set up clap with subcommands
 - [ ] `open <file>` — open in TUI mode (default if stdout is terminal)

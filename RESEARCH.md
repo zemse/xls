@@ -206,11 +206,15 @@ Command pattern with coarse-grained operations (SetCellValue, PasteRange, Delete
 
 ### Architecture
 
-Cargo workspace:
-- `xls-core` — data model, formula engine, file I/O (no TUI deps)
-- `xls-tui` — ratatui UI layer
-- `xls-cli` — clap CLI subcommands
-- `xls-rs` (root) — binary that dispatches to CLI or TUI
+**Single crate `xls`** (one publishable artifact — see Decision #8 in PLAN), organized as internal modules rather than a workspace so that `cargo install xls` / `cargo publish` ship exactly one crate:
+
+- `core` — data model, formula engine, file I/O. Always compiled, no UI deps.
+- `cli` — clap subcommands. Behind the `cli` feature (default on).
+- `tui` — ratatui UI layer. Behind the `tui` feature (default on).
+- `main.rs` — thin entry point that dispatches to CLI or TUI.
+- `lib.rs` — re-exports `core` so the crate is usable as a library (`xls = { version, default-features = false }` pulls core only).
+
+**Why not a Cargo workspace:** a binary crate cannot be published alone if it depends on local path crates — cargo requires every path dependency to also be published with a registry version. Modules + features give the same dependency-isolation benefit (core never pulls ratatui/clap) while keeping a single publishable crate.
 
 ### Reference Projects
 
