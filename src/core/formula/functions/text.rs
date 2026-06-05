@@ -61,6 +61,12 @@ pub fn register(r: &mut Registry) {
     r.add("FINDB", 2, 3, false, find);
     r.add("SEARCHB", 2, 3, false, search);
     r.add("REPLACEB", 4, 4, false, replace);
+
+    // ── Modern text functions
+    r.add("TEXTBEFORE", 2, 6, false, textbefore);
+    r.add("TEXTAFTER", 2, 6, false, textafter);
+    r.add("VALUETOTEXT", 1, 2, false, valuetotext);
+    r.add("ARRAYTOTEXT", 1, 2, false, arraytotext);
 }
 
 // ---------------------------------------------------------------------------
@@ -783,6 +789,262 @@ fn t_fn(_: &mut dyn Context, args: &[Value]) -> Value {
         Value::Error(e) => Value::Error(*e),
         _ => Value::Text(String::new()),
     }
+}
+
+// ---------------------------------------------------------------------------
+// TEXTBEFORE / TEXTAFTER
+// ---------------------------------------------------------------------------
+
+/// TEXTBEFORE(text, delimiter, [instance_num], [match_mode], [match_end], [if_not_found])
+///
+/// Returns the substring before the Nth occurrence of `delimiter`.
+/// instance_num defaults to 1; negative values count from the end.
+/// match_mode 1 = case-insensitive (default 0 = case-sensitive).
+/// PARITY: match_end and if_not_found beyond a plain scalar are simplified here.
+fn textbefore(_: &mut dyn Context, args: &[Value]) -> Value {
+    let text = match to_text(&args[0]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let delim = match to_text(&args[1]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    // instance_num (arg 2), default 1
+    let instance_num: i64 = if args.len() >= 3 && !matches!(args[2], Value::Empty) {
+        match to_number(&args[2]) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1
+    };
+    // match_mode (arg 3): 0 = case-sensitive (default), 1 = case-insensitive
+    let case_insensitive = if args.len() >= 4 && !matches!(args[3], Value::Empty) {
+        match to_number(&args[3]) {
+            Ok(n) => n as i64 == 1,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        false
+    };
+    // if_not_found (arg 5)
+    let if_not_found: Option<Value> = if args.len() >= 6 && !matches!(args[5], Value::Empty) {
+        Some(args[5].clone())
+    } else {
+        None
+    };
+
+    if delim.is_empty() {
+        return if_not_found.unwrap_or(Value::Error(CellError::NA));
+    }
+
+    let (search_text, search_delim) = if case_insensitive {
+        (text.to_lowercase(), delim.to_lowercase())
+    } else {
+        (text.clone(), delim.clone())
+    };
+
+    // Collect all occurrence positions (byte offsets in search_text)
+    let mut positions: Vec<usize> = Vec::new();
+    let mut start = 0;
+    while let Some(pos) = search_text[start..].find(&search_delim) {
+        positions.push(start + pos);
+        start += pos + search_delim.len().max(1);
+    }
+
+    if positions.is_empty() {
+        return if_not_found.unwrap_or(Value::Error(CellError::NA));
+    }
+
+    // Resolve instance_num
+    let idx: usize = if instance_num > 0 {
+        let n = instance_num as usize;
+        if n > positions.len() {
+            return if_not_found.unwrap_or(Value::Error(CellError::NA));
+        }
+        positions[n - 1]
+    } else if instance_num < 0 {
+        let n = (-instance_num) as usize;
+        if n > positions.len() {
+            return if_not_found.unwrap_or(Value::Error(CellError::NA));
+        }
+        positions[positions.len() - n]
+    } else {
+        return Value::Error(CellError::Value);
+    };
+
+    // The result is the text *before* the delimiter at `idx` (byte offset).
+    // We return the substring of the *original* text up to that byte position.
+    Value::Text(text[..idx].to_string())
+}
+
+/// TEXTAFTER(text, delimiter, [instance_num], [match_mode], [match_end], [if_not_found])
+///
+/// Returns the substring after the Nth occurrence of `delimiter`.
+/// PARITY: match_end and if_not_found beyond a plain scalar are simplified here.
+fn textafter(_: &mut dyn Context, args: &[Value]) -> Value {
+    let text = match to_text(&args[0]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let delim = match to_text(&args[1]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let instance_num: i64 = if args.len() >= 3 && !matches!(args[2], Value::Empty) {
+        match to_number(&args[2]) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1
+    };
+    let case_insensitive = if args.len() >= 4 && !matches!(args[3], Value::Empty) {
+        match to_number(&args[3]) {
+            Ok(n) => n as i64 == 1,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        false
+    };
+    let if_not_found: Option<Value> = if args.len() >= 6 && !matches!(args[5], Value::Empty) {
+        Some(args[5].clone())
+    } else {
+        None
+    };
+
+    if delim.is_empty() {
+        return if_not_found.unwrap_or(Value::Error(CellError::NA));
+    }
+
+    let (search_text, search_delim) = if case_insensitive {
+        (text.to_lowercase(), delim.to_lowercase())
+    } else {
+        (text.clone(), delim.clone())
+    };
+
+    let mut positions: Vec<usize> = Vec::new();
+    let mut start = 0;
+    while let Some(pos) = search_text[start..].find(&search_delim) {
+        positions.push(start + pos);
+        start += pos + search_delim.len().max(1);
+    }
+
+    if positions.is_empty() {
+        return if_not_found.unwrap_or(Value::Error(CellError::NA));
+    }
+
+    let idx: usize = if instance_num > 0 {
+        let n = instance_num as usize;
+        if n > positions.len() {
+            return if_not_found.unwrap_or(Value::Error(CellError::NA));
+        }
+        positions[n - 1] + search_delim.len()
+    } else if instance_num < 0 {
+        let n = (-instance_num) as usize;
+        if n > positions.len() {
+            return if_not_found.unwrap_or(Value::Error(CellError::NA));
+        }
+        positions[positions.len() - n] + search_delim.len()
+    } else {
+        return Value::Error(CellError::Value);
+    };
+
+    Value::Text(text[idx..].to_string())
+}
+
+// ---------------------------------------------------------------------------
+// VALUETOTEXT / ARRAYTOTEXT
+// ---------------------------------------------------------------------------
+
+/// VALUETOTEXT(value, [format])
+///
+/// format 0 (default) = concise display form.
+/// format 1 = strict: text values are double-quoted, errors as-is.
+fn valuetotext(_: &mut dyn Context, args: &[Value]) -> Value {
+    let format: i64 = if args.len() >= 2 && !matches!(args[1], Value::Empty) {
+        match to_number(&args[1]) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0
+    };
+
+    let strict = format == 1;
+    Value::Text(value_to_text_str(&args[0], strict))
+}
+
+fn value_to_text_str(v: &Value, strict: bool) -> String {
+    match v {
+        Value::Text(s) => {
+            if strict {
+                format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+            } else {
+                s.clone()
+            }
+        }
+        Value::Number(n) => crate::core::value::format_number_general(*n),
+        Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+        Value::Empty => String::new(),
+        Value::Error(e) => format!("{e:?}"), // e.g. "#VALUE!"
+        Value::Array(a) => a
+            .data
+            .first()
+            .map(|first| value_to_text_str(first, strict))
+            .unwrap_or_default(),
+        Value::Ref(_) => String::new(),
+    }
+}
+
+/// ARRAYTOTEXT(array, [format])
+///
+/// format 0 (default) = concise: values joined with ", ".
+/// format 1 = strict: `{row1_col1,row1_col2;row2_col1,...}` with text quoted.
+fn arraytotext(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let format: i64 = if args.len() >= 2 && !matches!(args[1], Value::Empty) {
+        match to_number(&args[1]) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0
+    };
+
+    let strict = format == 1;
+
+    // Materialise the array
+    let arr = match &args[0] {
+        Value::Ref(r) => ctx.ref_to_array(*r),
+        Value::Array(a) => a.clone(),
+        other => {
+            // Scalar: just format the single value
+            return Value::Text(value_to_text_str(other, strict));
+        }
+    };
+
+    if !strict {
+        // format 0: flat list joined by ", "
+        let parts: Vec<String> = arr
+            .data
+            .iter()
+            .map(|v| value_to_text_str(v, false))
+            .collect();
+        return Value::Text(parts.join(", "));
+    }
+
+    // format 1: {col,col;row2...}
+    let mut rows: Vec<String> = Vec::with_capacity(arr.rows);
+    for r in 0..arr.rows {
+        let mut cols: Vec<String> = Vec::with_capacity(arr.cols);
+        for c in 0..arr.cols {
+            let v = arr.get(r, c).unwrap_or(&Value::Empty);
+            cols.push(value_to_text_str(v, true));
+        }
+        rows.push(cols.join(","));
+    }
+    Value::Text(format!("{{{}}}", rows.join(";")))
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,6 +1820,242 @@ mod tests {
         assert_eq!(
             t_fn(&mut c, &[Value::Bool(true)]),
             Value::Text(String::new())
+        );
+    }
+
+    // --- textbefore ---------------------------------------------------------
+
+    #[test]
+    fn textbefore_first_occurrence() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textbefore(
+                &mut c,
+                &[Value::Text("a-b-c".into()), Value::Text("-".into())]
+            ),
+            Value::Text("a".into())
+        );
+    }
+
+    #[test]
+    fn textbefore_second_occurrence() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textbefore(
+                &mut c,
+                &[
+                    Value::Text("a-b-c".into()),
+                    Value::Text("-".into()),
+                    Value::Number(2.0)
+                ]
+            ),
+            Value::Text("a-b".into())
+        );
+    }
+
+    #[test]
+    fn textbefore_negative_instance() {
+        let mut c = TestCtx::new();
+        // instance -1 = last delimiter → before the last "-" → "a-b"
+        assert_eq!(
+            textbefore(
+                &mut c,
+                &[
+                    Value::Text("a-b-c".into()),
+                    Value::Text("-".into()),
+                    Value::Number(-1.0)
+                ]
+            ),
+            Value::Text("a-b".into())
+        );
+    }
+
+    #[test]
+    fn textbefore_not_found_returns_na() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textbefore(
+                &mut c,
+                &[Value::Text("abc".into()), Value::Text("x".into())]
+            ),
+            Value::Error(CellError::NA)
+        );
+    }
+
+    #[test]
+    fn textbefore_not_found_if_not_found_arg() {
+        let mut c = TestCtx::new();
+        // 6 args: text, delim, instance, match_mode, match_end, if_not_found
+        assert_eq!(
+            textbefore(
+                &mut c,
+                &[
+                    Value::Text("abc".into()),
+                    Value::Text("x".into()),
+                    Value::Number(1.0),
+                    Value::Number(0.0),
+                    Value::Empty,
+                    Value::Text("N/A".into()),
+                ]
+            ),
+            Value::Text("N/A".into())
+        );
+    }
+
+    #[test]
+    fn textbefore_case_insensitive() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textbefore(
+                &mut c,
+                &[
+                    Value::Text("helloXworld".into()),
+                    Value::Text("x".into()),
+                    Value::Number(1.0),
+                    Value::Number(1.0), // case-insensitive
+                ]
+            ),
+            Value::Text("hello".into())
+        );
+    }
+
+    // --- textafter ----------------------------------------------------------
+
+    #[test]
+    fn textafter_first_occurrence() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textafter(
+                &mut c,
+                &[Value::Text("a-b-c".into()), Value::Text("-".into())]
+            ),
+            Value::Text("b-c".into())
+        );
+    }
+
+    #[test]
+    fn textafter_second_occurrence() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textafter(
+                &mut c,
+                &[
+                    Value::Text("a-b-c".into()),
+                    Value::Text("-".into()),
+                    Value::Number(2.0)
+                ]
+            ),
+            Value::Text("c".into())
+        );
+    }
+
+    #[test]
+    fn textafter_negative_instance() {
+        let mut c = TestCtx::new();
+        // instance -2 = second-to-last delimiter → after first "-" → "b-c"
+        assert_eq!(
+            textafter(
+                &mut c,
+                &[
+                    Value::Text("a-b-c".into()),
+                    Value::Text("-".into()),
+                    Value::Number(-2.0)
+                ]
+            ),
+            Value::Text("b-c".into())
+        );
+    }
+
+    #[test]
+    fn textafter_not_found_returns_na() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            textafter(
+                &mut c,
+                &[Value::Text("abc".into()), Value::Text("x".into())]
+            ),
+            Value::Error(CellError::NA)
+        );
+    }
+
+    // --- valuetotext --------------------------------------------------------
+
+    #[test]
+    fn valuetotext_number() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            valuetotext(&mut c, &[Value::Number(42.0)]),
+            Value::Text("42".into())
+        );
+    }
+
+    #[test]
+    fn valuetotext_text_concise() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            valuetotext(&mut c, &[Value::Text("hello".into()), Value::Number(0.0)]),
+            Value::Text("hello".into())
+        );
+    }
+
+    #[test]
+    fn valuetotext_text_strict() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            valuetotext(&mut c, &[Value::Text("hello".into()), Value::Number(1.0)]),
+            Value::Text("\"hello\"".into())
+        );
+    }
+
+    #[test]
+    fn valuetotext_bool() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            valuetotext(&mut c, &[Value::Bool(true)]),
+            Value::Text("TRUE".into())
+        );
+        assert_eq!(
+            valuetotext(&mut c, &[Value::Bool(false)]),
+            Value::Text("FALSE".into())
+        );
+    }
+
+    // --- arraytotext --------------------------------------------------------
+
+    #[test]
+    fn arraytotext_concise() {
+        use crate::core::formula::value::Array;
+        let mut c = TestCtx::new();
+        let arr = Value::Array(Array::from_rows(vec![
+            vec![Value::Number(1.0), Value::Number(2.0)],
+            vec![Value::Number(3.0), Value::Number(4.0)],
+        ]));
+        assert_eq!(
+            arraytotext(&mut c, &[arr, Value::Number(0.0)]),
+            Value::Text("1, 2, 3, 4".into())
+        );
+    }
+
+    #[test]
+    fn arraytotext_strict() {
+        use crate::core::formula::value::Array;
+        let mut c = TestCtx::new();
+        let arr = Value::Array(Array::from_rows(vec![
+            vec![Value::Text("a".into()), Value::Number(1.0)],
+            vec![Value::Text("b".into()), Value::Number(2.0)],
+        ]));
+        assert_eq!(
+            arraytotext(&mut c, &[arr, Value::Number(1.0)]),
+            Value::Text("{\"a\",1;\"b\",2}".into())
+        );
+    }
+
+    #[test]
+    fn arraytotext_scalar_fallback() {
+        let mut c = TestCtx::new();
+        assert_eq!(
+            arraytotext(&mut c, &[Value::Number(99.0)]),
+            Value::Text("99".into())
         );
     }
 }

@@ -102,6 +102,68 @@ pub fn register(r: &mut Registry) {
     r.add("CONFIDENCE.NORM", 3, 3, false, confidence_norm);
     r.add("GAUSS", 1, 1, false, gauss);
     r.add("PHI", 1, 1, false, phi);
+
+    // Gamma / Beta distributions
+    r.add("GAMMA.DIST", 4, 4, false, gamma_dist);
+    r.add("GAMMA.INV", 3, 3, false, gamma_inv);
+    r.add("BETA.DIST", 4, 6, false, beta_dist);
+    r.add("BETA.INV", 3, 5, false, beta_inv);
+
+    // Chi-squared
+    r.add("CHISQ.DIST", 3, 3, false, chisq_dist);
+    r.add("CHISQ.DIST.RT", 2, 2, false, chisq_dist_rt);
+    r.add("CHISQ.INV", 2, 2, false, chisq_inv);
+    r.add("CHISQ.INV.RT", 2, 2, false, chisq_inv_rt);
+
+    // F distribution
+    r.add("F.DIST", 4, 4, false, f_dist);
+    r.add("F.DIST.RT", 3, 3, false, f_dist_rt);
+    r.add("F.INV", 3, 3, false, f_inv);
+    r.add("F.INV.RT", 3, 3, false, f_inv_rt);
+
+    // Student's t distribution
+    r.add("T.DIST", 3, 3, false, t_dist);
+    r.add("T.DIST.RT", 2, 2, false, t_dist_rt);
+    r.add("T.DIST.2T", 2, 2, false, t_dist_2t);
+    r.add("T.INV", 2, 2, false, t_inv);
+    r.add("T.INV.2T", 2, 2, false, t_inv_2t);
+
+    // Lognormal
+    r.add("LOGNORM.DIST", 4, 4, false, lognorm_dist);
+    r.add("LOGNORM.INV", 3, 3, false, lognorm_inv);
+
+    // Discrete distributions
+    r.add("NEGBINOM.DIST", 4, 4, false, negbinom_dist);
+    r.add("HYPGEOM.DIST", 5, 5, false, hypgeom_dist);
+    r.add("BINOM.INV", 3, 3, false, binom_inv);
+    r.add("BINOM.DIST.RANGE", 3, 4, false, binom_dist_range);
+
+    // Weibull
+    r.add("WEIBULL.DIST", 4, 4, false, weibull_dist);
+
+    // Confidence / tests
+    r.add("CONFIDENCE.T", 3, 3, false, confidence_t);
+    r.add("Z.TEST", 2, 3, false, z_test);
+
+    // Probability
+    r.add("PROB", 3, 4, false, prob);
+
+    // Additional descriptive / regression
+    r.add("SKEW.P", 1, VARIADIC, false, skew_p);
+    r.add("STEYX", 2, 2, false, steyx);
+
+    // Array regression functions
+    r.add("FREQUENCY", 2, 2, false, frequency);
+    r.add("TREND", 1, 4, false, trend);
+    r.add("GROWTH", 1, 4, false, growth);
+    r.add("LINEST", 1, 4, false, linest);
+    r.add("LOGEST", 1, 4, false, logest);
+
+    // Exponential smoothing (forecast) — not implemented.
+    r.add("FORECAST.ETS", 3, 6, false, forecast_ets_na);
+    r.add("FORECAST.ETS.CONFINT", 3, 7, false, forecast_ets_na);
+    r.add("FORECAST.ETS.SEASONALITY", 2, 5, false, forecast_ets_na);
+    r.add("FORECAST.ETS.STAT", 4, 7, false, forecast_ets_na);
 }
 
 // ---------------------------------------------------------------------------
@@ -1527,6 +1589,1207 @@ fn phi(_: &mut dyn Context, args: &[Value]) -> Value {
 }
 
 // ---------------------------------------------------------------------------
+// Numerical helpers for additional distributions
+// ---------------------------------------------------------------------------
+
+/// Lower regularized incomplete gamma function P(a, x) = γ(a,x)/Γ(a).
+/// PARITY: series expansion for x < a+1, continued fraction otherwise
+/// (Numerical Recipes gser/gcf); ~1e-10 accuracy.
+fn reg_inc_gamma_p(a: f64, x: f64) -> f64 {
+    if x <= 0.0 || a <= 0.0 {
+        return 0.0;
+    }
+    if x < a + 1.0 {
+        // Series representation.
+        let mut ap = a;
+        let mut sum = 1.0 / a;
+        let mut del = sum;
+        for _ in 0..1000 {
+            ap += 1.0;
+            del *= x / ap;
+            sum += del;
+            if del.abs() < sum.abs() * 1e-15 {
+                break;
+            }
+        }
+        sum * (-x + a * x.ln() - super::math::ln_gamma(a)).exp()
+    } else {
+        // Continued fraction (Lentz) for Q(a,x), then P = 1 - Q.
+        let mut b = x + 1.0 - a;
+        let mut c = 1e30;
+        let mut d = 1.0 / b;
+        let mut h = d;
+        for i in 1..1000 {
+            let an = -(i as f64) * (i as f64 - a);
+            b += 2.0;
+            d = an * d + b;
+            if d.abs() < 1e-30 {
+                d = 1e-30;
+            }
+            c = b + an / c;
+            if c.abs() < 1e-30 {
+                c = 1e-30;
+            }
+            d = 1.0 / d;
+            let del = d * c;
+            h *= del;
+            if (del - 1.0).abs() < 1e-15 {
+                break;
+            }
+        }
+        let q = (-x + a * x.ln() - super::math::ln_gamma(a)).exp() * h;
+        1.0 - q
+    }
+}
+
+/// Inverse of lower regularized incomplete gamma in x for fixed a: returns x
+/// such that P(a,x) = p. Bisection (monotone in x). PARITY: ~1e-8 accuracy.
+fn reg_inc_gamma_p_inv(a: f64, p: f64) -> f64 {
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return f64::INFINITY;
+    }
+    let mut lo = 0.0f64;
+    let mut hi = a.max(1.0);
+    while reg_inc_gamma_p(a, hi) < p {
+        hi *= 2.0;
+        if hi > 1e300 {
+            return hi;
+        }
+    }
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if reg_inc_gamma_p(a, mid) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if hi - lo < 1e-12 * (1.0 + hi.abs()) {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Inverse of the regularized incomplete beta I_x(a,b) in x: returns x in [0,1]
+/// such that I_x(a,b) = p. Bisection (monotone). PARITY: ~1e-10 accuracy.
+fn reg_inc_beta_inv(p: f64, a: f64, b: f64) -> f64 {
+    if p <= 0.0 {
+        return 0.0;
+    }
+    if p >= 1.0 {
+        return 1.0;
+    }
+    let mut lo = 0.0f64;
+    let mut hi = 1.0f64;
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if regularized_incomplete_beta(mid, a, b) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if hi - lo < 1e-14 {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Gamma PDF with shape `a` and scale `b`.
+fn gamma_pdf(x: f64, a: f64, b: f64) -> f64 {
+    if x < 0.0 {
+        return 0.0;
+    }
+    if x == 0.0 {
+        return if a < 1.0 {
+            f64::INFINITY
+        } else if a == 1.0 {
+            1.0 / b
+        } else {
+            0.0
+        };
+    }
+    ((a - 1.0) * x.ln() - x / b - a * b.ln() - super::math::ln_gamma(a)).exp()
+}
+
+// ---------------------------------------------------------------------------
+// GAMMA.DIST / GAMMA.INV
+// ---------------------------------------------------------------------------
+
+fn gamma_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let alpha = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let beta = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 3) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 || alpha <= 0.0 || beta <= 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    if cumulative {
+        Value::Number(reg_inc_gamma_p(alpha, x / beta))
+    } else {
+        Value::Number(gamma_pdf(x, alpha, beta))
+    }
+}
+
+fn gamma_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let alpha = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let beta = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..1.0).contains(&p) || alpha <= 0.0 || beta <= 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(reg_inc_gamma_p_inv(alpha, p) * beta)
+}
+
+// ---------------------------------------------------------------------------
+// BETA.DIST / BETA.INV
+// ---------------------------------------------------------------------------
+
+fn beta_pdf(x: f64, a: f64, b: f64) -> f64 {
+    if x <= 0.0 || x >= 1.0 {
+        return 0.0;
+    }
+    let lbeta = super::math::ln_gamma(a) + super::math::ln_gamma(b) - super::math::ln_gamma(a + b);
+    ((a - 1.0) * x.ln() + (b - 1.0) * (1.0 - x).ln() - lbeta).exp()
+}
+
+fn beta_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let alpha = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let beta = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 3) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    let lo = if args.len() >= 5 {
+        match num(args, 4) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0.0
+    };
+    let hi = if args.len() >= 6 {
+        match num(args, 5) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1.0
+    };
+    if alpha <= 0.0 || beta <= 0.0 || hi <= lo || x < lo || x > hi {
+        return Value::Error(CellError::Num);
+    }
+    let z = (x - lo) / (hi - lo);
+    if cumulative {
+        Value::Number(regularized_incomplete_beta(z, alpha, beta))
+    } else {
+        Value::Number(beta_pdf(z, alpha, beta) / (hi - lo))
+    }
+}
+
+fn beta_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let alpha = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let beta = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let lo = if args.len() >= 4 {
+        match num(args, 3) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0.0
+    };
+    let hi = if args.len() >= 5 {
+        match num(args, 4) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1.0
+    };
+    if !(0.0..=1.0).contains(&p) || alpha <= 0.0 || beta <= 0.0 || hi <= lo {
+        return Value::Error(CellError::Num);
+    }
+    let z = reg_inc_beta_inv(p, alpha, beta);
+    Value::Number(lo + z * (hi - lo))
+}
+
+// ---------------------------------------------------------------------------
+// CHISQ family (chi-squared = gamma with alpha=df/2, beta=2)
+// ---------------------------------------------------------------------------
+
+fn chisq_cdf(x: f64, df: f64) -> f64 {
+    reg_inc_gamma_p(df / 2.0, x / 2.0)
+}
+
+fn chisq_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 2) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 || df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    if cumulative {
+        Value::Number(chisq_cdf(x, df))
+    } else {
+        Value::Number(gamma_pdf(x, df / 2.0, 2.0))
+    }
+}
+
+fn chisq_dist_rt(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 || df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(1.0 - chisq_cdf(x, df))
+}
+
+fn chisq_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..1.0).contains(&p) || df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(reg_inc_gamma_p_inv(df / 2.0, p) * 2.0)
+}
+
+fn chisq_inv_rt(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..=1.0).contains(&p) || p == 0.0 || df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(reg_inc_gamma_p_inv(df / 2.0, 1.0 - p) * 2.0)
+}
+
+// ---------------------------------------------------------------------------
+// F distribution (incomplete beta)
+// ---------------------------------------------------------------------------
+
+/// CDF of F with df1, df2: I_{d1 x / (d1 x + d2)}(d1/2, d2/2).
+fn f_cdf(x: f64, d1: f64, d2: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let z = d1 * x / (d1 * x + d2);
+    regularized_incomplete_beta(z, d1 / 2.0, d2 / 2.0)
+}
+
+fn f_pdf(x: f64, d1: f64, d2: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    let lbeta = super::math::ln_gamma(d1 / 2.0) + super::math::ln_gamma(d2 / 2.0)
+        - super::math::ln_gamma((d1 + d2) / 2.0);
+    let ln = 0.5 * (d1 * (d1).ln() + d2 * (d2).ln()) + (d1 / 2.0 - 1.0) * x.ln()
+        - ((d1 + d2) / 2.0) * (d1 * x + d2).ln()
+        - lbeta;
+    ln.exp()
+}
+
+fn f_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let d1 = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let d2 = match num(args, 2) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 3) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 || d1 < 1.0 || d2 < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    if cumulative {
+        Value::Number(f_cdf(x, d1, d2))
+    } else {
+        Value::Number(f_pdf(x, d1, d2))
+    }
+}
+
+fn f_dist_rt(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let d1 = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let d2 = match num(args, 2) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 || d1 < 1.0 || d2 < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(1.0 - f_cdf(x, d1, d2))
+}
+
+/// Returns x such that f_cdf(x,d1,d2) = p.
+fn f_inv_p(p: f64, d1: f64, d2: f64) -> f64 {
+    // I_z(d1/2,d2/2) = p where z = d1 x / (d1 x + d2); invert beta then solve x.
+    let z = reg_inc_beta_inv(p, d1 / 2.0, d2 / 2.0);
+    if z >= 1.0 {
+        return f64::INFINITY;
+    }
+    d2 * z / (d1 * (1.0 - z))
+}
+
+fn f_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let d1 = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let d2 = match num(args, 2) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..1.0).contains(&p) || d1 < 1.0 || d2 < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(f_inv_p(p, d1, d2))
+}
+
+fn f_inv_rt(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let d1 = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let d2 = match num(args, 2) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..=1.0).contains(&p) || p == 0.0 || d1 < 1.0 || d2 < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(f_inv_p(1.0 - p, d1, d2))
+}
+
+// ---------------------------------------------------------------------------
+// Student's t distribution (incomplete beta)
+// ---------------------------------------------------------------------------
+
+/// Left-tail CDF of Student's t with df degrees of freedom.
+fn t_cdf(x: f64, df: f64) -> f64 {
+    let z = df / (df + x * x);
+    let ib = 0.5 * regularized_incomplete_beta(z, df / 2.0, 0.5);
+    if x >= 0.0 { 1.0 - ib } else { ib }
+}
+
+fn t_pdf(x: f64, df: f64) -> f64 {
+    let lc = super::math::ln_gamma((df + 1.0) / 2.0)
+        - super::math::ln_gamma(df / 2.0)
+        - 0.5 * (df * std::f64::consts::PI).ln();
+    (lc - (df + 1.0) / 2.0 * (1.0 + x * x / df).ln()).exp()
+}
+
+fn t_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 2) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    if cumulative {
+        Value::Number(t_cdf(x, df))
+    } else {
+        Value::Number(t_pdf(x, df))
+    }
+}
+
+fn t_dist_rt(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(1.0 - t_cdf(x, df))
+}
+
+fn t_dist_2t(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if df < 1.0 || x < 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    // two-tailed: 2 * P(T > |x|)
+    Value::Number(2.0 * (1.0 - t_cdf(x.abs(), df)))
+}
+
+fn t_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..1.0).contains(&p) || p == 0.0 || df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    Value::Number(t_inv_left(p, df))
+}
+
+/// Inverse left-tail t CDF via bisection. PARITY: ~1e-9.
+fn t_inv_left(p: f64, df: f64) -> f64 {
+    // symmetric, monotone increasing in x.
+    let mut lo = -1e6f64;
+    let mut hi = 1e6f64;
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if t_cdf(mid, df) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+        if hi - lo < 1e-10 {
+            break;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+fn t_inv_2t(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let df = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if !(0.0..=1.0).contains(&p) || p == 0.0 || p > 1.0 || df < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    // two-tailed: find x>0 with 2*P(T>x)=p  →  P(T<=x) = 1 - p/2.
+    Value::Number(t_inv_left(1.0 - p / 2.0, df))
+}
+
+// ---------------------------------------------------------------------------
+// Lognormal
+// ---------------------------------------------------------------------------
+
+fn lognorm_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let mean = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let sd = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 3) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if sd <= 0.0 || x <= 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    let z = (x.ln() - mean) / sd;
+    if cumulative {
+        Value::Number(norm_cdf(z))
+    } else {
+        Value::Number(norm_pdf(z) / (x * sd))
+    }
+}
+
+fn lognorm_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let p = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let mean = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let sd = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    if sd <= 0.0 || p <= 0.0 || p >= 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    let z = norm_inv_cdf(p);
+    if z.is_nan() {
+        Value::Error(CellError::Num)
+    } else {
+        Value::Number((mean + sd * z).exp())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// NEGBINOM.DIST / HYPGEOM.DIST / BINOM.INV / BINOM.DIST.RANGE
+// ---------------------------------------------------------------------------
+
+/// log of binomial coefficient C(n, k).
+fn ln_choose(n: f64, k: f64) -> f64 {
+    super::math::ln_gamma(n + 1.0)
+        - super::math::ln_gamma(k + 1.0)
+        - super::math::ln_gamma(n - k + 1.0)
+}
+
+fn negbinom_pmf(f: f64, s: f64, p: f64) -> f64 {
+    // P(f failures before s-th success) = C(f+s-1, f) p^s (1-p)^f
+    (ln_choose(f + s - 1.0, f) + s * p.ln() + f * (1.0 - p).ln()).exp()
+}
+
+fn negbinom_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let f = match num(args, 0) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let s = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let p = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 3) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if f < 0.0 || s < 1.0 || !(0.0..=1.0).contains(&p) {
+        return Value::Error(CellError::Num);
+    }
+    if cumulative {
+        let mut sum = 0.0;
+        let mut i = 0.0;
+        while i <= f {
+            sum += negbinom_pmf(i, s, p);
+            i += 1.0;
+        }
+        Value::Number(sum.min(1.0))
+    } else {
+        Value::Number(negbinom_pmf(f, s, p))
+    }
+}
+
+fn hypgeom_pmf(k: f64, n: f64, big_k: f64, big_n: f64) -> f64 {
+    (ln_choose(big_k, k) + ln_choose(big_n - big_k, n - k) - ln_choose(big_n, n)).exp()
+}
+
+fn hypgeom_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    // sample_s, sample_n, pop_s, pop_n, cumulative
+    let sample_s = match num(args, 0) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let sample_n = match num(args, 1) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let pop_s = match num(args, 2) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let pop_n = match num(args, 3) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 4) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if sample_s < 0.0
+        || sample_s > sample_n
+        || sample_s > pop_s
+        || sample_n - sample_s > pop_n - pop_s
+        || sample_n > pop_n
+        || pop_s > pop_n
+        || pop_n < 0.0
+    {
+        return Value::Error(CellError::Num);
+    }
+    if cumulative {
+        let mut sum = 0.0;
+        let lo = (sample_n - (pop_n - pop_s)).max(0.0);
+        let mut k = lo;
+        while k <= sample_s {
+            sum += hypgeom_pmf(k, sample_n, pop_s, pop_n);
+            k += 1.0;
+        }
+        Value::Number(sum.min(1.0))
+    } else {
+        Value::Number(hypgeom_pmf(sample_s, sample_n, pop_s, pop_n))
+    }
+}
+
+/// binomial CDF P(X<=k) for integer n.
+fn binom_cdf(k: i64, n: i64, p: f64) -> f64 {
+    if k < 0 {
+        return 0.0;
+    }
+    if k >= n {
+        return 1.0;
+    }
+    regularized_incomplete_beta(1.0 - p, (n - k) as f64, (k + 1) as f64)
+}
+
+fn binom_inv(_: &mut dyn Context, args: &[Value]) -> Value {
+    let n = match num(args, 0) {
+        Ok(v) => v.trunc() as i64,
+        Err(e) => return Value::Error(e),
+    };
+    let p = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let alpha = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    if n < 0 || !(0.0..=1.0).contains(&p) || !(0.0..=1.0).contains(&alpha) {
+        return Value::Error(CellError::Num);
+    }
+    // smallest k with binom_cdf(k) >= alpha.
+    let mut k = 0i64;
+    while k <= n {
+        if binom_cdf(k, n, p) >= alpha {
+            return Value::Number(k as f64);
+        }
+        k += 1;
+    }
+    Value::Number(n as f64)
+}
+
+fn binom_dist_range(_: &mut dyn Context, args: &[Value]) -> Value {
+    let n = match num(args, 0) {
+        Ok(v) => v.trunc() as i64,
+        Err(e) => return Value::Error(e),
+    };
+    let p = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let s1 = match num(args, 2) {
+        Ok(v) => v.trunc() as i64,
+        Err(e) => return Value::Error(e),
+    };
+    let s2 = if args.len() >= 4 {
+        match num(args, 3) {
+            Ok(v) => v.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        s1
+    };
+    if n < 0 || !(0.0..=1.0).contains(&p) || s1 < 0 || s2 > n || s2 < s1 {
+        return Value::Error(CellError::Num);
+    }
+    // P(s1 <= X <= s2) = CDF(s2) - CDF(s1-1)
+    let upper = binom_cdf(s2, n, p);
+    let lower = binom_cdf(s1 - 1, n, p);
+    Value::Number((upper - lower).clamp(0.0, 1.0))
+}
+
+// ---------------------------------------------------------------------------
+// WEIBULL.DIST
+// ---------------------------------------------------------------------------
+
+fn weibull_dist(_: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let alpha = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let beta = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let cumulative = match num(args, 3) {
+        Ok(v) => v != 0.0,
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 || alpha <= 0.0 || beta <= 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    let ratio = x / beta;
+    if cumulative {
+        Value::Number(1.0 - (-(ratio.powf(alpha))).exp())
+    } else {
+        Value::Number(alpha / beta * ratio.powf(alpha - 1.0) * (-(ratio.powf(alpha))).exp())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CONFIDENCE.T
+// ---------------------------------------------------------------------------
+
+fn confidence_t(_: &mut dyn Context, args: &[Value]) -> Value {
+    let alpha = match num(args, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let sd = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let size = match num(args, 2) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if alpha <= 0.0 || alpha >= 1.0 || sd <= 0.0 || size < 1.0 {
+        return Value::Error(CellError::Num);
+    }
+    if size == 1.0 {
+        return Value::Error(CellError::Div0);
+    }
+    let df = size - 1.0;
+    // two-tailed t critical value.
+    let t = t_inv_left(1.0 - alpha / 2.0, df);
+    Value::Number(t * sd / size.sqrt())
+}
+
+// ---------------------------------------------------------------------------
+// Z.TEST
+// ---------------------------------------------------------------------------
+
+fn z_test(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match num(args, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let data = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    let n = data.len();
+    if n == 0 {
+        return Value::Error(CellError::Num);
+    }
+    let mean = data.iter().sum::<f64>() / n as f64;
+    let sigma = if args.len() >= 3 {
+        match num(args, 2) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        match variance(&data, false) {
+            Ok(v) => v.sqrt(),
+            Err(e) => return Value::Error(e),
+        }
+    };
+    if sigma <= 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    // Z.TEST = 1 - NORM.S.DIST((mean - x) / (sigma/sqrt(n)))
+    let z = (mean - x) / (sigma / (n as f64).sqrt());
+    Value::Number(1.0 - norm_cdf(z))
+}
+
+// ---------------------------------------------------------------------------
+// PROB
+// ---------------------------------------------------------------------------
+
+fn prob(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let xs = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    let ps = match collect_numbers(ctx, &args[1..2], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    if xs.len() != ps.len() || xs.is_empty() {
+        return Value::Error(CellError::NA);
+    }
+    let total: f64 = ps.iter().sum();
+    if (total - 1.0).abs() > 1e-7 {
+        return Value::Error(CellError::Num);
+    }
+    if ps.iter().any(|&p| !(0.0..=1.0).contains(&p)) {
+        return Value::Error(CellError::Num);
+    }
+    let lower = match num(args, 2) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let upper = if args.len() >= 4 {
+        match num(args, 3) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        lower
+    };
+    let (lo, hi) = if lower <= upper {
+        (lower, upper)
+    } else {
+        (upper, lower)
+    };
+    let sum: f64 = xs
+        .iter()
+        .zip(ps.iter())
+        .filter(|(x, _)| **x >= lo && **x <= hi)
+        .map(|(_, p)| *p)
+        .sum();
+    Value::Number(sum)
+}
+
+// ---------------------------------------------------------------------------
+// SKEW.P / STEYX
+// ---------------------------------------------------------------------------
+
+fn skew_p(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    match collect_numbers(ctx, args, false) {
+        Ok(ns) => {
+            let n = ns.len();
+            if n < 1 {
+                return Value::Error(CellError::Div0);
+            }
+            let nf = n as f64;
+            let mean = ns.iter().sum::<f64>() / nf;
+            // population std dev.
+            let var = ns.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / nf;
+            let s = var.sqrt();
+            if s == 0.0 {
+                return Value::Error(CellError::Div0);
+            }
+            let m3: f64 = ns.iter().map(|x| ((x - mean) / s).powi(3)).sum::<f64>() / nf;
+            Value::Number(m3)
+        }
+        Err(e) => Value::Error(e),
+    }
+}
+
+fn steyx(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    // STEYX(known_ys, known_xs)
+    match two_arrays(ctx, args) {
+        Ok((ys, xs)) => {
+            let n = xs.len();
+            if n < 3 {
+                return Value::Error(CellError::Div0);
+            }
+            let (mx, my) = means(&xs, &ys);
+            let sxx: f64 = xs.iter().map(|x| (x - mx) * (x - mx)).sum();
+            let syy: f64 = ys.iter().map(|y| (y - my) * (y - my)).sum();
+            let sxy: f64 = xs
+                .iter()
+                .zip(ys.iter())
+                .map(|(x, y)| (x - mx) * (y - my))
+                .sum();
+            if sxx == 0.0 {
+                return Value::Error(CellError::Div0);
+            }
+            let nf = n as f64;
+            // STEYX = sqrt( (1/(n-2)) * (Syy - Sxy^2 / Sxx) )
+            let val = (syy - sxy * sxy / sxx) / (nf - 2.0);
+            Value::Number(val.max(0.0).sqrt())
+        }
+        Err(e) => Value::Error(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FREQUENCY
+// ---------------------------------------------------------------------------
+
+fn frequency(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let data = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    let mut bins = match collect_numbers(ctx, &args[1..2], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    bins.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    // counts has bins.len()+1 entries: one per bin plus an overflow bin.
+    let mut counts = vec![0u64; bins.len() + 1];
+    for &v in &data {
+        let mut placed = false;
+        for (i, &b) in bins.iter().enumerate() {
+            if v <= b {
+                counts[i] += 1;
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            *counts.last_mut().unwrap() += 1;
+        }
+    }
+    let out: Vec<Value> = counts.iter().map(|&c| Value::Number(c as f64)).collect();
+    let rows = out.len();
+    Value::Array(crate::core::formula::value::Array::new(rows, 1, out))
+}
+
+// ---------------------------------------------------------------------------
+// TREND / GROWTH / LINEST / LOGEST (simple single-variable linear case)
+// ---------------------------------------------------------------------------
+
+/// Fit y = b*x + a from parallel arrays; returns (slope, intercept).
+fn simple_linear_fit(xs: &[f64], ys: &[f64]) -> Option<(f64, f64)> {
+    let n = xs.len();
+    if n < 2 || n != ys.len() {
+        return None;
+    }
+    let (mx, my) = means(xs, ys);
+    let sxx: f64 = xs.iter().map(|x| (x - mx) * (x - mx)).sum();
+    if sxx == 0.0 {
+        return None;
+    }
+    let sxy: f64 = xs
+        .iter()
+        .zip(ys.iter())
+        .map(|(x, y)| (x - mx) * (y - my))
+        .sum();
+    let b = sxy / sxx;
+    Some((b, my - b * mx))
+}
+
+/// Collect numbers from a single arg, or default to 1..=len if Empty/omitted.
+fn xs_or_default(ctx: &mut dyn Context, arg: Option<&Value>, len: usize) -> Option<Vec<f64>> {
+    match arg {
+        None => Some((1..=len).map(|i| i as f64).collect()),
+        Some(Value::Empty) => Some((1..=len).map(|i| i as f64).collect()),
+        Some(v) => collect_numbers(ctx, std::slice::from_ref(v), false).ok(),
+    }
+}
+
+fn trend(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    // TREND(known_ys, [known_xs], [new_xs], [const])
+    let ys = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    let xs = match xs_or_default(ctx, args.get(1), ys.len()) {
+        Some(d) => d,
+        None => return Value::Error(CellError::Value),
+    };
+    if xs.len() != ys.len() {
+        return Value::Error(CellError::Ref);
+    }
+    let (b, a) = match simple_linear_fit(&xs, &ys) {
+        Some(v) => v,
+        None => return Value::Error(CellError::Div0),
+    };
+    let new_xs = match args.get(2) {
+        Some(Value::Empty) | None => xs.clone(),
+        Some(v) => match collect_numbers(ctx, std::slice::from_ref(v), false) {
+            Ok(d) => d,
+            Err(e) => return Value::Error(e),
+        },
+    };
+    let out: Vec<Value> = new_xs.iter().map(|x| Value::Number(b * x + a)).collect();
+    let rows = out.len();
+    Value::Array(crate::core::formula::value::Array::new(rows, 1, out))
+}
+
+fn growth(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    // GROWTH: exponential y = a * b^x → fit ln(y) linearly.
+    let ys = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    if ys.iter().any(|&y| y <= 0.0) {
+        return Value::Error(CellError::Num);
+    }
+    let ln_ys: Vec<f64> = ys.iter().map(|y| y.ln()).collect();
+    let xs = match xs_or_default(ctx, args.get(1), ys.len()) {
+        Some(d) => d,
+        None => return Value::Error(CellError::Value),
+    };
+    if xs.len() != ys.len() {
+        return Value::Error(CellError::Ref);
+    }
+    let (b, a) = match simple_linear_fit(&xs, &ln_ys) {
+        Some(v) => v,
+        None => return Value::Error(CellError::Div0),
+    };
+    let new_xs = match args.get(2) {
+        Some(Value::Empty) | None => xs.clone(),
+        Some(v) => match collect_numbers(ctx, std::slice::from_ref(v), false) {
+            Ok(d) => d,
+            Err(e) => return Value::Error(e),
+        },
+    };
+    let out: Vec<Value> = new_xs
+        .iter()
+        .map(|x| Value::Number((b * x + a).exp()))
+        .collect();
+    let rows = out.len();
+    Value::Array(crate::core::formula::value::Array::new(rows, 1, out))
+}
+
+fn linest(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    // PARITY: only the simple single-x case is implemented; returns the 1x2
+    // array {slope, intercept}. Full statistics matrix is not produced.
+    let ys = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    let xs = match xs_or_default(ctx, args.get(1), ys.len()) {
+        Some(d) => d,
+        None => return Value::Error(CellError::Value),
+    };
+    if xs.len() != ys.len() {
+        return Value::Error(CellError::Ref);
+    }
+    let (b, a) = match simple_linear_fit(&xs, &ys) {
+        Some(v) => v,
+        None => return Value::Error(CellError::Div0),
+    };
+    Value::Array(crate::core::formula::value::Array::new(
+        1,
+        2,
+        vec![Value::Number(b), Value::Number(a)],
+    ))
+}
+
+fn logest(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    // PARITY: simple single-x exponential fit y = a*b^x; returns {b, a}.
+    let ys = match collect_numbers(ctx, &args[..1], false) {
+        Ok(d) => d,
+        Err(e) => return Value::Error(e),
+    };
+    if ys.iter().any(|&y| y <= 0.0) {
+        return Value::Error(CellError::Num);
+    }
+    let ln_ys: Vec<f64> = ys.iter().map(|y| y.ln()).collect();
+    let xs = match xs_or_default(ctx, args.get(1), ys.len()) {
+        Some(d) => d,
+        None => return Value::Error(CellError::Value),
+    };
+    if xs.len() != ys.len() {
+        return Value::Error(CellError::Ref);
+    }
+    let (slope, intercept) = match simple_linear_fit(&xs, &ln_ys) {
+        Some(v) => v,
+        None => return Value::Error(CellError::Div0),
+    };
+    Value::Array(crate::core::formula::value::Array::new(
+        1,
+        2,
+        vec![Value::Number(slope.exp()), Value::Number(intercept.exp())],
+    ))
+}
+
+/// PARITY: ETS (Exponential Triple Smoothing / AAA Holt-Winters) is not
+/// implemented; these return #N/A.
+fn forecast_ets_na(_: &mut dyn Context, _args: &[Value]) -> Value {
+    Value::Error(CellError::NA)
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -2494,5 +3757,514 @@ mod tests {
         } else {
             panic!("expected number");
         }
+    }
+
+    // ---- helper for new distribution KATs ----------------------------------
+
+    fn approx(v: Value, expected: f64, tol: f64, name: &str) {
+        if let Value::Number(x) = v {
+            assert!(
+                (x - expected).abs() < tol,
+                "{name}: got {x}, want {expected}"
+            );
+        } else {
+            panic!("{name}: expected number, got {v:?}");
+        }
+    }
+
+    // ---- GAMMA.DIST / GAMMA.INV --------------------------------------------
+
+    #[test]
+    fn gamma_dist_cdf_kat() {
+        let mut c = ctx();
+        // GAMMA.DIST(2,1,1,TRUE) = 1 - e^-2 ≈ 0.8646647
+        approx(
+            gamma_dist(
+                &mut c,
+                &[
+                    Value::Number(2.0),
+                    Value::Number(1.0),
+                    Value::Number(1.0),
+                    Value::Number(1.0),
+                ],
+            ),
+            1.0 - (-2.0_f64).exp(),
+            1e-6,
+            "GAMMA.DIST",
+        );
+    }
+
+    #[test]
+    fn gamma_inv_roundtrip() {
+        let mut c = ctx();
+        // GAMMA.INV(GAMMA.DIST(x)) ≈ x
+        let p = 0.8646647;
+        approx(
+            gamma_inv(
+                &mut c,
+                &[Value::Number(p), Value::Number(1.0), Value::Number(1.0)],
+            ),
+            2.0,
+            1e-4,
+            "GAMMA.INV",
+        );
+    }
+
+    // ---- BETA.DIST ---------------------------------------------------------
+
+    #[test]
+    fn beta_dist_cdf_kat() {
+        let mut c = ctx();
+        // BETA.DIST(0.5, 2, 3, TRUE) = I_0.5(2,3) = 0.6875
+        approx(
+            beta_dist(
+                &mut c,
+                &[
+                    Value::Number(0.5),
+                    Value::Number(2.0),
+                    Value::Number(3.0),
+                    Value::Number(1.0),
+                ],
+            ),
+            0.6875,
+            1e-5,
+            "BETA.DIST",
+        );
+    }
+
+    // ---- CHISQ -------------------------------------------------------------
+
+    #[test]
+    fn chisq_dist_kat() {
+        let mut c = ctx();
+        // CHISQ.DIST(3,4,TRUE) ≈ 0.4421746
+        approx(
+            chisq_dist(
+                &mut c,
+                &[Value::Number(3.0), Value::Number(4.0), Value::Number(1.0)],
+            ),
+            0.4421746,
+            1e-5,
+            "CHISQ.DIST",
+        );
+    }
+
+    #[test]
+    fn chisq_inv_roundtrip() {
+        let mut c = ctx();
+        approx(
+            chisq_inv(&mut c, &[Value::Number(0.4421746), Value::Number(4.0)]),
+            3.0,
+            1e-3,
+            "CHISQ.INV",
+        );
+    }
+
+    // ---- F distribution ----------------------------------------------------
+
+    #[test]
+    fn f_dist_rt_kat() {
+        let mut c = ctx();
+        // F.DIST.RT(1,5,5) = 0.5 (median of F(5,5) is 1)
+        approx(
+            f_dist_rt(
+                &mut c,
+                &[Value::Number(1.0), Value::Number(5.0), Value::Number(5.0)],
+            ),
+            0.5,
+            1e-4,
+            "F.DIST.RT",
+        );
+    }
+
+    #[test]
+    fn f_inv_roundtrip() {
+        let mut c = ctx();
+        // F.INV(0.5,5,5) should be ~1
+        approx(
+            f_inv(
+                &mut c,
+                &[Value::Number(0.5), Value::Number(5.0), Value::Number(5.0)],
+            ),
+            1.0,
+            1e-3,
+            "F.INV",
+        );
+    }
+
+    // ---- T distribution ----------------------------------------------------
+
+    #[test]
+    fn t_dist_cdf_kat() {
+        let mut c = ctx();
+        // T.DIST(2,10,TRUE) ≈ 0.9633
+        approx(
+            t_dist(
+                &mut c,
+                &[Value::Number(2.0), Value::Number(10.0), Value::Number(1.0)],
+            ),
+            0.9633,
+            1e-4,
+            "T.DIST",
+        );
+    }
+
+    #[test]
+    fn t_dist_2t_kat() {
+        let mut c = ctx();
+        // T.DIST.2T(2,10) = 2*(1-0.9633) ≈ 0.0734
+        approx(
+            t_dist_2t(&mut c, &[Value::Number(2.0), Value::Number(10.0)]),
+            0.07339,
+            1e-4,
+            "T.DIST.2T",
+        );
+    }
+
+    #[test]
+    fn t_inv_2t_roundtrip() {
+        let mut c = ctx();
+        // T.INV.2T(0.05, 10) ≈ 2.2281
+        approx(
+            t_inv_2t(&mut c, &[Value::Number(0.05), Value::Number(10.0)]),
+            2.2281,
+            1e-3,
+            "T.INV.2T",
+        );
+    }
+
+    // ---- LOGNORM -----------------------------------------------------------
+
+    #[test]
+    fn lognorm_dist_kat() {
+        let mut c = ctx();
+        // LOGNORM.DIST(1,0,1,TRUE) = NORM.S.DIST(0) = 0.5
+        approx(
+            lognorm_dist(
+                &mut c,
+                &[
+                    Value::Number(1.0),
+                    Value::Number(0.0),
+                    Value::Number(1.0),
+                    Value::Number(1.0),
+                ],
+            ),
+            0.5,
+            1e-6,
+            "LOGNORM.DIST",
+        );
+    }
+
+    // ---- NEGBINOM / HYPGEOM ------------------------------------------------
+
+    #[test]
+    fn negbinom_pmf_kat() {
+        let mut c = ctx();
+        // NEGBINOM.DIST(2,3,0.5,FALSE) = C(4,2) * 0.5^3 * 0.5^2 = 6/32 = 0.1875
+        approx(
+            negbinom_dist(
+                &mut c,
+                &[
+                    Value::Number(2.0),
+                    Value::Number(3.0),
+                    Value::Number(0.5),
+                    Value::Number(0.0),
+                ],
+            ),
+            0.1875,
+            1e-6,
+            "NEGBINOM.DIST",
+        );
+    }
+
+    #[test]
+    fn hypgeom_pmf_kat() {
+        let mut c = ctx();
+        // HYPGEOM.DIST(1,4,8,20,FALSE): C(8,1)*C(12,3)/C(20,4)
+        // = 8*220/4845 = 1760/4845 ≈ 0.36326
+        approx(
+            hypgeom_dist(
+                &mut c,
+                &[
+                    Value::Number(1.0),
+                    Value::Number(4.0),
+                    Value::Number(8.0),
+                    Value::Number(20.0),
+                    Value::Number(0.0),
+                ],
+            ),
+            0.363261,
+            1e-5,
+            "HYPGEOM.DIST",
+        );
+    }
+
+    // ---- BINOM.INV / BINOM.DIST.RANGE --------------------------------------
+
+    #[test]
+    fn binom_inv_kat() {
+        let mut c = ctx();
+        // BINOM.INV(10, 0.5, 0.5) = 5
+        approx(
+            binom_inv(
+                &mut c,
+                &[Value::Number(10.0), Value::Number(0.5), Value::Number(0.5)],
+            ),
+            5.0,
+            1e-9,
+            "BINOM.INV",
+        );
+    }
+
+    #[test]
+    fn binom_dist_range_kat() {
+        let mut c = ctx();
+        // P(2<=X<=3 | n=5,p=0.5) = (10+10)/32 = 0.625
+        approx(
+            binom_dist_range(
+                &mut c,
+                &[
+                    Value::Number(5.0),
+                    Value::Number(0.5),
+                    Value::Number(2.0),
+                    Value::Number(3.0),
+                ],
+            ),
+            0.625,
+            1e-5,
+            "BINOM.DIST.RANGE",
+        );
+    }
+
+    // ---- WEIBULL -----------------------------------------------------------
+
+    #[test]
+    fn weibull_cdf_kat() {
+        let mut c = ctx();
+        // WEIBULL.DIST(1,1,1,TRUE) = 1 - e^-1
+        approx(
+            weibull_dist(
+                &mut c,
+                &[
+                    Value::Number(1.0),
+                    Value::Number(1.0),
+                    Value::Number(1.0),
+                    Value::Number(1.0),
+                ],
+            ),
+            1.0 - (-1.0_f64).exp(),
+            1e-9,
+            "WEIBULL.DIST",
+        );
+    }
+
+    // ---- CONFIDENCE.T ------------------------------------------------------
+
+    #[test]
+    fn confidence_t_kat() {
+        let mut c = ctx();
+        // CONFIDENCE.T(0.05, 1, 50): t_{0.975,49}≈2.0096, /sqrt(50)≈0.2842
+        approx(
+            confidence_t(
+                &mut c,
+                &[Value::Number(0.05), Value::Number(1.0), Value::Number(50.0)],
+            ),
+            0.28419,
+            1e-3,
+            "CONFIDENCE.T",
+        );
+    }
+
+    // ---- PROB --------------------------------------------------------------
+
+    #[test]
+    fn prob_kat() {
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(0.0)),
+            (1, 0, Value::Number(1.0)),
+            (2, 0, Value::Number(2.0)),
+            (3, 0, Value::Number(3.0)),
+            (0, 1, Value::Number(0.2)),
+            (1, 1, Value::Number(0.3)),
+            (2, 1, Value::Number(0.1)),
+            (3, 1, Value::Number(0.4)),
+        ]);
+        // P(1 <= x <= 2) = 0.3 + 0.1 = 0.4
+        approx(
+            prob(
+                &mut c,
+                &[
+                    rng(0, 0, 3, 0),
+                    rng(0, 1, 3, 1),
+                    Value::Number(1.0),
+                    Value::Number(2.0),
+                ],
+            ),
+            0.4,
+            1e-9,
+            "PROB",
+        );
+    }
+
+    #[test]
+    fn prob_bad_sum() {
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(0.0)),
+            (1, 0, Value::Number(1.0)),
+            (0, 1, Value::Number(0.2)),
+            (1, 1, Value::Number(0.3)),
+        ]);
+        // probabilities sum to 0.5 != 1 → #NUM!
+        assert_eq!(
+            prob(
+                &mut c,
+                &[rng(0, 0, 1, 0), rng(0, 1, 1, 1), Value::Number(0.0)],
+            ),
+            Value::Error(CellError::Num)
+        );
+    }
+
+    // ---- Z.TEST ------------------------------------------------------------
+
+    #[test]
+    fn z_test_kat() {
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(3.0)),
+            (1, 0, Value::Number(6.0)),
+            (2, 0, Value::Number(7.0)),
+            (3, 0, Value::Number(8.0)),
+            (4, 0, Value::Number(6.0)),
+        ]);
+        // mean=6, n=5. With x=4, sigma=2: z=(6-4)/(2/sqrt5)=2.236 → 1-Phi≈0.0127
+        approx(
+            z_test(
+                &mut c,
+                &[rng(0, 0, 4, 0), Value::Number(4.0), Value::Number(2.0)],
+            ),
+            0.012674,
+            1e-4,
+            "Z.TEST",
+        );
+    }
+
+    // ---- SKEW.P / STEYX ----------------------------------------------------
+
+    #[test]
+    fn skew_p_symmetric() {
+        let mut c = ctx();
+        approx(
+            skew_p(
+                &mut c,
+                &[
+                    Value::Number(1.0),
+                    Value::Number(2.0),
+                    Value::Number(3.0),
+                    Value::Number(4.0),
+                    Value::Number(5.0),
+                ],
+            ),
+            0.0,
+            1e-9,
+            "SKEW.P",
+        );
+    }
+
+    #[test]
+    fn steyx_perfect_fit() {
+        // perfectly linear data → STEYX = 0
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(3.0)),
+            (1, 0, Value::Number(5.0)),
+            (2, 0, Value::Number(7.0)),
+            (3, 0, Value::Number(9.0)),
+            (0, 1, Value::Number(1.0)),
+            (1, 1, Value::Number(2.0)),
+            (2, 1, Value::Number(3.0)),
+            (3, 1, Value::Number(4.0)),
+        ]);
+        approx(
+            steyx(&mut c, &[rng(0, 0, 3, 0), rng(0, 1, 3, 1)]),
+            0.0,
+            1e-9,
+            "STEYX",
+        );
+    }
+
+    // ---- FREQUENCY ---------------------------------------------------------
+
+    #[test]
+    fn frequency_kat() {
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(1.0)),
+            (1, 0, Value::Number(2.0)),
+            (2, 0, Value::Number(3.0)),
+            (3, 0, Value::Number(4.0)),
+            (4, 0, Value::Number(5.0)),
+            (0, 1, Value::Number(2.0)),
+            (1, 1, Value::Number(4.0)),
+        ]);
+        // bins [2,4]: <=2 →{1,2}=2, (2,4]→{3,4}=2, >4 →{5}=1
+        let r = frequency(&mut c, &[rng(0, 0, 4, 0), rng(0, 1, 1, 1)]);
+        if let Value::Array(a) = r {
+            assert_eq!(a.data.len(), 3);
+            assert_eq!(a.data[0], Value::Number(2.0));
+            assert_eq!(a.data[1], Value::Number(2.0));
+            assert_eq!(a.data[2], Value::Number(1.0));
+        } else {
+            panic!("expected array, got {r:?}");
+        }
+    }
+
+    // ---- TREND / LINEST ----------------------------------------------------
+
+    #[test]
+    fn trend_linear() {
+        // y = 2x+1 at x=1,2,3 → predict at x=4 → 9
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(3.0)),
+            (1, 0, Value::Number(5.0)),
+            (2, 0, Value::Number(7.0)),
+            (0, 1, Value::Number(1.0)),
+            (1, 1, Value::Number(2.0)),
+            (2, 1, Value::Number(3.0)),
+            (0, 2, Value::Number(4.0)),
+        ]);
+        let r = trend(&mut c, &[rng(0, 0, 2, 0), rng(0, 1, 2, 1), rng(0, 2, 0, 2)]);
+        if let Value::Array(a) = r {
+            approx(a.data[0].clone(), 9.0, 1e-9, "TREND");
+        } else {
+            panic!("expected array, got {r:?}");
+        }
+    }
+
+    #[test]
+    fn linest_slope_intercept() {
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Number(3.0)),
+            (1, 0, Value::Number(5.0)),
+            (2, 0, Value::Number(7.0)),
+            (0, 1, Value::Number(1.0)),
+            (1, 1, Value::Number(2.0)),
+            (2, 1, Value::Number(3.0)),
+        ]);
+        let r = linest(&mut c, &[rng(0, 0, 2, 0), rng(0, 1, 2, 1)]);
+        if let Value::Array(a) = r {
+            approx(a.data[0].clone(), 2.0, 1e-9, "LINEST slope");
+            approx(a.data[1].clone(), 1.0, 1e-9, "LINEST intercept");
+        } else {
+            panic!("expected array, got {r:?}");
+        }
+    }
+
+    #[test]
+    fn forecast_ets_is_na() {
+        let mut c = ctx();
+        assert_eq!(
+            forecast_ets_na(
+                &mut c,
+                &[Value::Number(1.0), Value::Number(1.0), Value::Number(1.0)]
+            ),
+            Value::Error(CellError::NA)
+        );
     }
 }
