@@ -1,0 +1,474 @@
+//! The tree-walking evaluator. Turns an [`Expr`] into a [`Value`] against a
+//! workbook snapshot, handling operators, reference resolution, defined names,
+//! and the lazy "special form" functions (IF, IFERROR, CHOOSE, …).
+
+use super::ast::{BinaryOp, Expr, Reference, SheetSpec, UnaryOp};
+use super::coerce;
+use super::context::{CellRef, Context};
+use super::functions::Registry;
+use super::value::{Array, RefRange, Value};
+use crate::core::error::CellError;
+use crate::core::model::Workbook;
+
+/// A per-evaluation cursor over a workbook snapshot.
+pub struct Evaluator<'a> {
+    pub wb: &'a Workbook,
+    pub registry: &'a Registry,
+    pub current: CellRef,
+    pub now: f64,
+    pub today: f64,
+    /// Recursion guard against pathological/mutually recursive named formulas.
+    depth: u32,
+}
+
+const MAX_DEPTH: u32 = 256;
+
+impl<'a> Evaluator<'a> {
+    pub fn new(wb: &'a Workbook, registry: &'a Registry, current: CellRef, now: f64, today: f64) -> Self {
+        Evaluator { wb, registry, current, now, today, depth: 0 }
+    }
+
+    /// Evaluate an expression to a value.
+    pub fn eval(&mut self, expr: &Expr) -> Value {
+        if self.depth > MAX_DEPTH {
+            return Value::Error(CellError::Num);
+        }
+        match expr {
+            Expr::Number(n) => Value::Number(*n),
+            Expr::Text(s) => Value::Text(s.clone()),
+            Expr::Bool(b) => Value::Bool(*b),
+            Expr::Error(e) => Value::Error(*e),
+            Expr::Ref(r) => self.eval_ref(r),
+            Expr::Name(name) => self.eval_name(name),
+            Expr::Unary { op, expr } => self.eval_unary(*op, expr),
+            Expr::Binary { op, lhs, rhs } => self.eval_binary(*op, lhs, rhs),
+            Expr::Array(rows) => self.eval_array_const(rows),
+            Expr::Func { name, args } => self.eval_func(name, args),
+        }
+    }
+
+    fn resolve_sheet(&self, spec: &SheetSpec) -> Option<usize> {
+        match spec {
+            SheetSpec::Current => Some(self.current.sheet),
+            SheetSpec::Name(n) => self.wb.sheet_index(n),
+            // 3D spans collapse to their first sheet for scalar resolution; the
+            // aggregate functions that support 3D handle the span themselves.
+            SheetSpec::Span(a, _) => self.wb.sheet_index(a),
+        }
+    }
+
+    fn eval_ref(&mut self, r: &Reference) -> Value {
+        let Some(sheet) = self.resolve_sheet(&r.sheet) else {
+            return Value::Error(CellError::Ref);
+        };
+        let start = r.start;
+        let end = r.end.unwrap_or(start);
+        Value::Ref(RefRange {
+            sheet,
+            start_row: start.row.min(end.row),
+            start_col: start.col.min(end.col),
+            end_row: start.row.max(end.row),
+            end_col: start.col.max(end.col),
+        })
+    }
+
+    fn eval_name(&mut self, name: &str) -> Value {
+        // Look for a sheet-local name first, then workbook scope.
+        let def = self
+            .wb
+            .defined_names
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(name) && d.scope == Some(self.current.sheet))
+            .or_else(|| {
+                self.wb
+                    .defined_names
+                    .iter()
+                    .find(|d| d.name.eq_ignore_ascii_case(name) && d.scope.is_none())
+            });
+        let Some(def) = def else {
+            return Value::Error(CellError::Name);
+        };
+        match super::parse::parse(&def.refers_to) {
+            Ok(expr) => {
+                self.depth += 1;
+                let v = self.eval(&expr);
+                self.depth -= 1;
+                v
+            }
+            Err(_) => Value::Error(CellError::Name),
+        }
+    }
+
+    fn eval_unary(&mut self, op: UnaryOp, expr: &Expr) -> Value {
+        let v = self.eval(expr);
+        let v = self.deref_scalar(v);
+        if let Value::Error(e) = v {
+            return Value::Error(e);
+        }
+        match op {
+            UnaryOp::Plus => match coerce::to_number(&v) {
+                Ok(n) => Value::Number(n),
+                Err(e) => Value::Error(e),
+            },
+            UnaryOp::Neg => match coerce::to_number(&v) {
+                Ok(n) => Value::Number(-n),
+                Err(e) => Value::Error(e),
+            },
+            UnaryOp::Percent => match coerce::to_number(&v) {
+                Ok(n) => Value::Number(n / 100.0),
+                Err(e) => Value::Error(e),
+            },
+        }
+    }
+
+    fn eval_binary(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr) -> Value {
+        // Reference operators are handled structurally before value coercion.
+        match op {
+            BinaryOp::Range => return self.eval_range_op(lhs, rhs),
+            BinaryOp::Union => return self.eval_union_op(lhs, rhs),
+            BinaryOp::Intersect => return self.eval_intersect_op(lhs, rhs),
+            _ => {}
+        }
+
+        let l = self.eval(lhs);
+        let r = self.eval(rhs);
+        let l = self.deref_scalar(l);
+        let r = self.deref_scalar(r);
+
+        if let Value::Error(e) = l {
+            return Value::Error(e);
+        }
+        if let Value::Error(e) = r {
+            return Value::Error(e);
+        }
+
+        match op {
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
+                let (a, b) = match (coerce::to_number(&l), coerce::to_number(&r)) {
+                    (Ok(a), Ok(b)) => (a, b),
+                    (Err(e), _) | (_, Err(e)) => return Value::Error(e),
+                };
+                let result = match op {
+                    BinaryOp::Add => a + b,
+                    BinaryOp::Sub => a - b,
+                    BinaryOp::Mul => a * b,
+                    BinaryOp::Div => {
+                        if b == 0.0 {
+                            return Value::Error(CellError::Div0);
+                        }
+                        a / b
+                    }
+                    BinaryOp::Pow => {
+                        let p = a.powf(b);
+                        if p.is_nan() {
+                            return Value::Error(CellError::Num);
+                        }
+                        p
+                    }
+                    _ => unreachable!(),
+                };
+                if !result.is_finite() {
+                    return Value::Error(CellError::Num);
+                }
+                Value::Number(result)
+            }
+            BinaryOp::Concat => {
+                let a = match coerce::to_text(&l) {
+                    Ok(s) => s,
+                    Err(e) => return Value::Error(e),
+                };
+                let b = match coerce::to_text(&r) {
+                    Ok(s) => s,
+                    Err(e) => return Value::Error(e),
+                };
+                Value::Text(a + &b)
+            }
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                let ord = coerce::compare(&l, &r);
+                use std::cmp::Ordering::*;
+                let res = match op {
+                    BinaryOp::Eq => ord == Equal,
+                    BinaryOp::Ne => ord != Equal,
+                    BinaryOp::Lt => ord == Less,
+                    BinaryOp::Le => ord != Greater,
+                    BinaryOp::Gt => ord == Greater,
+                    BinaryOp::Ge => ord != Less,
+                    _ => unreachable!(),
+                };
+                Value::Bool(res)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// `A1:B2` style range building from two reference operands.
+    fn eval_range_op(&mut self, lhs: &Expr, rhs: &Expr) -> Value {
+        let l = self.eval(lhs);
+        let r = self.eval(rhs);
+        match (l, r) {
+            (Value::Ref(a), Value::Ref(b)) if a.sheet == b.sheet => Value::Ref(RefRange {
+                sheet: a.sheet,
+                start_row: a.start_row.min(b.start_row),
+                start_col: a.start_col.min(b.start_col),
+                end_row: a.end_row.max(b.end_row),
+                end_col: a.end_col.max(b.end_col),
+            }),
+            _ => Value::Error(CellError::Ref),
+        }
+    }
+
+    fn eval_union_op(&mut self, lhs: &Expr, rhs: &Expr) -> Value {
+        // A union of ranges; we materialize into a flat single-row array for the
+        // common aggregate use-case (SUM((A1:A2,B1:B2))).
+        let mut data = Vec::new();
+        for e in [lhs, rhs] {
+            let v = self.eval(e);
+            data.extend(self.flatten(&v));
+        }
+        let len = data.len();
+        Value::Array(Array::new(1, len, data))
+    }
+
+    fn eval_intersect_op(&mut self, lhs: &Expr, rhs: &Expr) -> Value {
+        let l = self.eval(lhs);
+        let r = self.eval(rhs);
+        match (l, r) {
+            (Value::Ref(a), Value::Ref(b)) if a.sheet == b.sheet => {
+                let sr = a.start_row.max(b.start_row);
+                let sc = a.start_col.max(b.start_col);
+                let er = a.end_row.min(b.end_row);
+                let ec = a.end_col.min(b.end_col);
+                if sr > er || sc > ec {
+                    Value::Error(CellError::Null)
+                } else {
+                    Value::Ref(RefRange { sheet: a.sheet, start_row: sr, start_col: sc, end_row: er, end_col: ec })
+                }
+            }
+            _ => Value::Error(CellError::Null),
+        }
+    }
+
+    fn eval_array_const(&mut self, rows: &[Vec<Expr>]) -> Value {
+        let nrows = rows.len();
+        let ncols = rows.first().map(|r| r.len()).unwrap_or(0);
+        let mut data = Vec::with_capacity(nrows * ncols);
+        for row in rows {
+            for e in row {
+                let v = self.eval(e);
+                data.push(self.deref_scalar(v));
+            }
+        }
+        Value::Array(Array::new(nrows, ncols, data))
+    }
+
+    fn eval_func(&mut self, name: &str, args: &[Expr]) -> Value {
+        let upper = name.trim_start_matches("_xlfn.").to_ascii_uppercase();
+        // Lazy special forms first.
+        match upper.as_str() {
+            "IF" => return self.sf_if(args),
+            "IFERROR" => return self.sf_iferror(args, false),
+            "IFNA" => return self.sf_iferror(args, true),
+            "CHOOSE" => return self.sf_choose(args),
+            "IFS" => return self.sf_ifs(args),
+            "SWITCH" => return self.sf_switch(args),
+            "AND" => return self.sf_and_or(args, true),
+            "OR" => return self.sf_and_or(args, false),
+            _ => {}
+        }
+
+        let Some(entry) = self.registry.get(&upper) else {
+            return Value::Error(CellError::Name);
+        };
+        if args.len() < entry.min_args || args.len() > entry.max_args {
+            return Value::Error(CellError::Value);
+        }
+        let mut argv = Vec::with_capacity(args.len());
+        for a in args {
+            argv.push(self.eval(a));
+        }
+        (entry.func)(self, &argv)
+    }
+
+    // --- Lazy special forms ------------------------------------------------
+
+    fn sf_if(&mut self, args: &[Expr]) -> Value {
+        if args.len() < 2 || args.len() > 3 {
+            return Value::Error(CellError::Value);
+        }
+        let cond = self.eval(&args[0]);
+        let cond = self.deref_scalar(cond);
+        match coerce::to_bool(&cond) {
+            Ok(true) => self.eval(&args[1]),
+            Ok(false) => {
+                if args.len() == 3 {
+                    self.eval(&args[2])
+                } else {
+                    Value::Bool(false)
+                }
+            }
+            Err(e) => Value::Error(e),
+        }
+    }
+
+    fn sf_iferror(&mut self, args: &[Expr], only_na: bool) -> Value {
+        if args.len() != 2 {
+            return Value::Error(CellError::Value);
+        }
+        let v = self.eval(&args[0]);
+        let v = self.deref_scalar(v);
+        match &v {
+            Value::Error(e) if !only_na || *e == CellError::NA => self.eval(&args[1]),
+            _ => v,
+        }
+    }
+
+    fn sf_choose(&mut self, args: &[Expr]) -> Value {
+        if args.len() < 2 {
+            return Value::Error(CellError::Value);
+        }
+        let idx = self.eval(&args[0]);
+        let idx = self.deref_scalar(idx);
+        let i = match coerce::to_number(&idx) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        };
+        if i < 1 || (i as usize) >= args.len() {
+            return Value::Error(CellError::Value);
+        }
+        self.eval(&args[i as usize])
+    }
+
+    fn sf_ifs(&mut self, args: &[Expr]) -> Value {
+        if args.is_empty() || args.len() % 2 != 0 {
+            return Value::Error(CellError::Value);
+        }
+        let mut i = 0;
+        while i < args.len() {
+            let cond = self.eval(&args[i]);
+            let cond = self.deref_scalar(cond);
+            match coerce::to_bool(&cond) {
+                Ok(true) => return self.eval(&args[i + 1]),
+                Ok(false) => {}
+                Err(e) => return Value::Error(e),
+            }
+            i += 2;
+        }
+        Value::Error(CellError::NA)
+    }
+
+    fn sf_switch(&mut self, args: &[Expr]) -> Value {
+        if args.len() < 3 {
+            return Value::Error(CellError::Value);
+        }
+        let subject = self.eval(&args[0]);
+        let subject = self.deref_scalar(subject);
+        let mut i = 1;
+        while i + 1 < args.len() {
+            let case = self.eval(&args[i]);
+            let case = self.deref_scalar(case);
+            if coerce::equal(&subject, &case) {
+                return self.eval(&args[i + 1]);
+            }
+            i += 2;
+        }
+        // Trailing odd arg is the default.
+        if i < args.len() {
+            self.eval(&args[i])
+        } else {
+            Value::Error(CellError::NA)
+        }
+    }
+
+    fn sf_and_or(&mut self, args: &[Expr], is_and: bool) -> Value {
+        if args.is_empty() {
+            return Value::Error(CellError::Value);
+        }
+        let mut seen = false;
+        for a in args {
+            let v = self.eval(a);
+            for scalar in self.flatten(&v) {
+                match scalar {
+                    Value::Empty => continue,
+                    Value::Text(_) => continue, // text in ranges ignored
+                    Value::Error(e) => return Value::Error(e),
+                    other => match coerce::to_bool(&other) {
+                        Ok(b) => {
+                            seen = true;
+                            if is_and && !b {
+                                return Value::Bool(false);
+                            }
+                            if !is_and && b {
+                                return Value::Bool(true);
+                            }
+                        }
+                        Err(e) => return Value::Error(e),
+                    },
+                }
+            }
+        }
+        if !seen {
+            return Value::Error(CellError::Value);
+        }
+        Value::Bool(is_and)
+    }
+
+    /// Reduce a value to a scalar for arithmetic/logical context: a single-cell
+    /// reference reads its cell; a range applies implicit intersection against
+    /// the current row/column, falling back to `#VALUE!` when it can't.
+    pub fn deref_scalar(&mut self, v: Value) -> Value {
+        match v {
+            Value::Ref(r) => {
+                if r.is_single() {
+                    self.cell(r.sheet, r.start_row, r.start_col)
+                } else {
+                    // Implicit intersection with the formula's position.
+                    self.implicit_intersection(r)
+                }
+            }
+            Value::Array(a) => a.data.into_iter().next().unwrap_or(Value::Empty),
+            other => other,
+        }
+    }
+
+    fn implicit_intersection(&mut self, r: RefRange) -> Value {
+        let cur = self.current;
+        // Single row spanning current column.
+        if r.start_row == r.end_row && cur.col >= r.start_col && cur.col <= r.end_col {
+            return self.cell(r.sheet, r.start_row, cur.col);
+        }
+        // Single column spanning current row.
+        if r.start_col == r.end_col && cur.row >= r.start_row && cur.row <= r.end_row {
+            return self.cell(r.sheet, cur.row, r.start_col);
+        }
+        Value::Error(CellError::Value)
+    }
+}
+
+impl Context for Evaluator<'_> {
+    fn date_system(&self) -> crate::core::dates::DateSystem {
+        self.wb.date_system
+    }
+    fn current(&self) -> CellRef {
+        self.current
+    }
+    fn sheet_count(&self) -> usize {
+        self.wb.sheets.len()
+    }
+    fn sheet_index(&self, name: &str) -> Option<usize> {
+        self.wb.sheet_index(name)
+    }
+    fn sheet_name(&self, idx: usize) -> Option<String> {
+        self.wb.sheets.get(idx).map(|s| s.name.clone())
+    }
+    fn cell(&mut self, sheet: usize, row: u32, col: u32) -> Value {
+        Value::from_cell_value(
+            self.wb.sheets.get(sheet).map(|s| s.value(row, col)).unwrap_or_default(),
+        )
+    }
+    fn now_serial(&self) -> f64 {
+        self.now
+    }
+    fn today_serial(&self) -> f64 {
+        self.today
+    }
+}
