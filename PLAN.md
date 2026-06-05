@@ -1,10 +1,22 @@
-# xls-rs Implementation Plan
+# xls — Implementation Plan
+
+## Resolved Decisions
+
+1. **Formula engine:** Custom-built, not IronCalc. We want full Excel formula compatibility and complete control. IronCalc's source (MIT) studied as reference only, not a dependency.
+2. **XLS write support:** Yes. The project owns the XLS format end-to-end. No other Rust crate writes BIFF8 — this is a differentiator. Read first, write later.
+3. **Own parsers, not calamine:** Build our own XLS/XLSX readers. Calamine doesn't expose formatting/styles, which we need for TUI display and round-trip fidelity. Calamine's source (MIT) used as reference.
+4. **Charts/pivot tables/images:** Preserve opaquely on round-trip. Read raw XML blobs / BIFF records, store them, write back unchanged. No rendering in TUI — but never destroy user data.
+5. **Dynamic arrays:** Deferred to post-v1. CSE array formulas supported in v1. FILTER/SORT/UNIQUE/SEQUENCE and spill behavior come later.
+6. **Crate name:** `xls` — confirmed available on crates.io.
+7. **Formula coverage:** All standard Microsoft Excel functions, implemented in 3 priority tiers.
+
+---
 
 ## Project Setup
 
-- [ ] Set up Cargo workspace: `xls-core`, `xls-tui`, `xls-cli`, root binary
+- [ ] Rename crate to `xls`, set up Cargo workspace: `xls-core`, `xls-tui`, `xls-cli`, root binary
 - [ ] Add CLAUDE.md with project conventions, build/test commands
-- [ ] Add dependencies: `calamine`, `quick-xml`, `zip`, `cfb`, `csv`, `ratatui`, `crossterm`, `clap`, `arboard`, `tui-textarea`, `chrono`, `encoding_rs`
+- [ ] Add dependencies: `quick-xml`, `zip`, `cfb`, `csv`, `ratatui`, `crossterm`, `clap`, `arboard`, `tui-textarea`, `chrono`, `encoding_rs`
 - [ ] Set up CI (GitHub Actions): build, test, clippy, fmt
 - [ ] Create `tests/fixtures/` directory structure: `xls/`, `xlsx/`, `csv/`
 
@@ -19,8 +31,8 @@
 
 ## Core Data Model (`xls-core`)
 
-- [ ] Define `Workbook` struct: sheets vec, defined names, date system (1900/1904), metadata
-- [ ] Define `Sheet` struct: name, visibility, sparse cell storage (`HashMap<(u32, u16), Cell>`), column widths, row heights, merged ranges, frozen panes
+- [ ] Define `Workbook` struct: sheets vec, defined names, date system (1900/1904), metadata, opaque parts (charts/images/pivots as raw bytes for round-trip preservation)
+- [ ] Define `Sheet` struct: name, visibility, sparse cell storage (`HashMap<(u32, u16), Cell>`), column widths, row heights, merged ranges, frozen panes, opaque parts
 - [ ] Define `Cell` enum: Empty, Number(f64), Text(String), Bool(bool), Error(CellError), Formula { expression: String, cached_value: CellValue }
 - [ ] Define `CellError` enum: Null, Div0, Value, Ref, Name, Num, NA
 - [ ] Define `CellStyle` struct: font, fill, border, number format, alignment
@@ -53,8 +65,9 @@
 - [ ] Parse `xl/worksheets/sheetN.xml`: dimension, cols, rows, cells — decode cell types (n/s/b/e/str/inlineStr), resolve SST refs, apply styles
 - [ ] Parse formulas: `<f>` element text, shared formulas (expand from base cell with R1C1 offset), array formulas
 - [ ] Parse merged cells, hyperlinks, conditional formatting, data validation (store as metadata)
+- [ ] Preserve unrecognized XML parts (charts, drawings, pivots, themes) as opaque blobs for round-trip
 - [ ] Handle both Transitional and Strict OOXML namespaces
-- [ ] Detect and report password-protected files (FILEPASS equivalent)
+- [ ] Detect and report password-protected files
 - [ ] Write integration tests against fixture XLSX files
 
 ## XLSX Writer
@@ -66,6 +79,7 @@
 - [ ] Generate `xl/sharedStrings.xml`: deduplicate strings with HashMap, write SST
 - [ ] Generate `xl/styles.xml`: deduplicate fonts/fills/borders/numFmts, build cellXfs index
 - [ ] Generate `xl/worksheets/sheetN.xml`: rows and cells in ascending order, cell types, formulas, merged cells
+- [ ] Write back preserved opaque parts (charts, drawings, pivots, themes) unchanged
 - [ ] Omit `calcChain.xml` (Excel rebuilds it on open)
 - [ ] Generate `docProps/core.xml` and `docProps/app.xml`
 - [ ] Write round-trip tests: read fixture → write → read back → compare
@@ -81,6 +95,7 @@
 - [ ] Implement RK number decoding (fX100 + fInt flags, sign extension from bit 2)
 - [ ] Implement FORMULA record parsing: extract cached result from FormulaValue, detect string results (0xFFFF marker → following STRING record)
 - [ ] Parse MERGECELLS, COLINFO, DEFAULTROWHEIGHT, WINDOW2, PANE, HLINK, NOTE
+- [ ] Preserve unrecognized BIFF records and OLE2 streams (VBA, drawings) as opaque blobs for round-trip
 - [ ] Handle FONT index 4 skip convention
 - [ ] Implement XF → FORMAT → FONT chain resolution for cell formatting
 - [ ] Detect FILEPASS record for password-protected files
@@ -94,6 +109,7 @@
 - [ ] Implement SST writer with string deduplication and CONTINUE splitting
 - [ ] Implement XLUnicodeString encoder: choose compressed vs UTF-16LE based on content
 - [ ] Write worksheet substreams: BOF, DIMENSION, ROW, cell records, MERGECELLS, EOF
+- [ ] Write back preserved opaque records and streams unchanged
 - [ ] Back-patch BOUNDSHEET lbPlyPos offsets after writing sheet substreams
 - [ ] Implement RK encoding for compressible numbers
 - [ ] Write formulas as cached-value-only (store formula text but write cached result in FORMULA record)
@@ -121,12 +137,12 @@
 - [ ] Implement dirty cell tracking and incremental recalculation
 - [ ] Implement circular reference detection (DFS 3-color, Tarjan SCC)
 - [ ] Implement volatile function handling: always add to dirty set
-- [ ] Implement Tier 1 functions: SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, CONCATENATE, LEN, LEFT, RIGHT, MID, TRIM, UPPER, LOWER, ROUND, ABS, MOD, INT, IFERROR, ISBLANK, ISERROR, ISNUMBER, ISTEXT, ROW, COLUMN, TODAY, NOW
-- [ ] Implement Tier 2 functions: VLOOKUP, HLOOKUP, INDEX, MATCH, SUMIF, SUMIFS, COUNTIF, COUNTIFS, AVERAGEIF, AVERAGEIFS, TEXT, VALUE, FIND, SEARCH, SUBSTITUTE, REPLACE, DATE, YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, DATEDIF, EDATE, EOMONTH, POWER, SQRT, EXP, LN, LOG, SIGN, CEILING, FLOOR, IFS, SWITCH, LARGE, SMALL, RANK, MEDIAN, STDEV, VAR, TEXTJOIN, REPT, EXACT, T, N, TYPE, ROWS, COLUMNS, ADDRESS, INDIRECT, OFFSET, CHOOSE
-- [ ] Implement Tier 3 functions: XLOOKUP, XMATCH, FILTER, SORT, SORTBY, UNIQUE, SEQUENCE, PMT, FV, PV, NPV, IRR, RATE, NPER, SUMPRODUCT, SUBTOTAL, AGGREGATE, RAND, RANDBETWEEN, PI, trig functions, FACT, COMBIN, GCD, LCM, PERCENTILE, QUARTILE, CORREL, FORECAST, NORM.DIST, NORM.INV, CLEAN, CHAR, CODE, WEEKDAY, WEEKNUM, WORKDAY, NETWORKDAYS
-- [ ] Implement array formula evaluation (CSE + dynamic spill)
+- [ ] Implement Tier 1 functions (MVP — 30 functions): SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, CONCATENATE, CONCAT, LEN, LEFT, RIGHT, MID, TRIM, UPPER, LOWER, ROUND, ABS, MOD, INT, IFERROR, ISBLANK, ISERROR, ISNUMBER, ISTEXT, ROW, COLUMN, TODAY, NOW
+- [ ] Implement Tier 2 functions (essential — 60+ functions): VLOOKUP, HLOOKUP, INDEX, MATCH, SUMIF, SUMIFS, COUNTIF, COUNTIFS, AVERAGEIF, AVERAGEIFS, TEXT, VALUE, FIND, SEARCH, SUBSTITUTE, REPLACE, DATE, TIME, YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, DATEVALUE, TIMEVALUE, DATEDIF, EDATE, EOMONTH, DAYS, POWER, SQRT, EXP, LN, LOG, LOG10, SIGN, CEILING, FLOOR, MROUND, TRUNC, ROUNDUP, ROUNDDOWN, IFS, SWITCH, LARGE, SMALL, RANK, MEDIAN, STDEV, STDEVP, VAR, VARP, TEXTJOIN, REPT, EXACT, T, N, TYPE, ROWS, COLUMNS, ADDRESS, INDIRECT, OFFSET, CHOOSE, PROPER, ISLOGICAL, ISERR, ISNA, ISREF, ISODD, ISEVEN, ERROR.TYPE, NA, HYPERLINK, WEEKDAY, WEEKNUM, ISOWEEKNUM
+- [ ] Implement Tier 3 functions (extended — 60+ functions): XLOOKUP, XMATCH, FILTER, SORT, SORTBY, UNIQUE, SEQUENCE, RANDARRAY, LET, LAMBDA, PMT, FV, PV, NPV, IRR, MIRR, RATE, NPER, IPMT, PPMT, SLN, DDB, SUMPRODUCT, SUBTOTAL, AGGREGATE, RAND, RANDBETWEEN, PI, SIN, COS, TAN, ASIN, ACOS, ATAN, ATAN2, RADIANS, DEGREES, FACT, COMBIN, PERMUT, GCD, LCM, QUOTIENT, PERCENTILE, QUARTILE, CORREL, COVAR, FORECAST, NORM.DIST, NORM.INV, NORM.S.DIST, T.DIST, T.INV, CLEAN, CHAR, CODE, NUMBERVALUE, WORKDAY, NETWORKDAYS, DAYS360, LOOKUP, AREAS, TRANSPOSE, MODE, CELL, INFO
+- [ ] Implement CSE array formula evaluation
 - [ ] Implement implicit intersection (`@` operator)
-- [ ] Write evaluation tests: known-answer tests for each function, edge cases, error propagation
+- [ ] Write evaluation tests: known-answer tests for each function, edge cases, error propagation, cross-sheet formulas
 
 ## TUI Application (`xls-tui`)
 
@@ -182,4 +198,4 @@
 - [ ] Error messages: user-friendly errors for corrupt files, unsupported features, permission errors
 - [ ] Add Cargo.toml metadata: description, license (MIT/Apache-2.0), repository, keywords, categories
 - [ ] Write README.md with feature overview, screenshots/GIFs, install instructions, usage examples
-- [ ] Publish to crates.io
+- [ ] Publish to crates.io as `xls`

@@ -1,4 +1,4 @@
-# xls-rs Research
+# xls — Research
 
 ## Project Goal
 
