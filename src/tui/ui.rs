@@ -1,0 +1,493 @@
+//! Rendering: draws the whole TUI for a given [`App`] state. Pure ratatui; the
+//! only state it mutates on `App` is the hit-test rect caches (so mouse events
+//! can map screen coords back to cells/tabs).
+
+use ratatui::{prelude::*, widgets::*};
+use unicode_width::UnicodeWidthStr;
+
+use super::app::{App, Dialog, Mode};
+use super::editor::Editor;
+use super::layout;
+use crate::core::Cell;
+use crate::core::addr::col_index_to_letters;
+use crate::core::styles::HAlign;
+
+/// Top-level draw entry. `editor` is the live text editor (used in Edit/Dialog).
+pub fn draw(f: &mut Frame, app: &mut App, editor: &Editor) {
+    let area = f.area();
+    // Vertical layout: formula bar (1) | grid (rest) | tabs (1) | status (1).
+    let chunks = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .split(area);
+
+    draw_formula_bar(f, app, editor, chunks[0]);
+    draw_grid(f, app, chunks[1]);
+    draw_tabs(f, app, chunks[2]);
+    draw_status(f, app, chunks[3]);
+
+    if app.mode == Mode::Dialog {
+        draw_dialog(f, app, editor, area);
+    }
+}
+
+fn draw_formula_bar(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
+    let label = app.cursor_label();
+    let label_w = (label.len() as u16 + 2).max(6);
+    let cols = Layout::horizontal([Constraint::Length(label_w), Constraint::Min(1)]).split(area);
+
+    let name_box = Paragraph::new(Line::from(vec![Span::styled(
+        format!(" {label} "),
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )]));
+    f.render_widget(name_box, cols[0]);
+
+    if app.mode == Mode::Edit {
+        // Live editor in the formula bar.
+        f.render_widget(editor.widget(), cols[1]);
+    } else {
+        let content = app.formula_bar_text();
+        f.render_widget(
+            Paragraph::new(Span::raw(content)).style(Style::default().fg(Color::White)),
+            cols[1],
+        );
+    }
+}
+
+fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
+    app.cell_rects.clear();
+    app.grid_area = (area.x, area.y, area.width, area.height);
+    if area.width <= layout::ROW_HEADER_WIDTH || area.height <= layout::HEADER_HEIGHT {
+        return;
+    }
+
+    let si = app.active_sheet_idx();
+    let frozen = app.wb.sheets[si].frozen;
+
+    // Ensure the cursor is visible before computing visible ranges.
+    let grid_w = area.width - layout::ROW_HEADER_WIDTH;
+    let grid_h = area.height - layout::HEADER_HEIGHT;
+    app.ensure_visible(grid_w, grid_h);
+
+    // Build the list of visible columns: frozen cols [0..frozen.cols), then the
+    // scrolling window starting at scroll_col. Record (col, x, width).
+    let mut col_layout: Vec<(u32, u16, u16)> = Vec::new();
+    let mut x = area.x + layout::ROW_HEADER_WIDTH;
+    let x_end = area.x + area.width;
+    let sheet = &app.wb.sheets[si];
+
+    let push_col = |col: u32, x: &mut u16, out: &mut Vec<(u32, u16, u16)>| -> bool {
+        let w = layout::col_width(sheet, col);
+        if w == 0 {
+            return true; // hidden, skip but continue
+        }
+        if *x >= x_end {
+            return false;
+        }
+        let draw_w = w.min(x_end - *x);
+        out.push((col, *x, draw_w));
+        *x += draw_w;
+        *x < x_end
+    };
+
+    let mut more = true;
+    for c in 0..frozen.cols {
+        if !push_col(c, &mut x, &mut col_layout) {
+            more = false;
+            break;
+        }
+    }
+    if more {
+        let mut c = app.scroll_col.max(frozen.cols);
+        while c <= layout::MAX_COL {
+            if !push_col(c, &mut x, &mut col_layout) {
+                break;
+            }
+            c += 1;
+        }
+    }
+
+    // Visible rows: frozen rows [0..frozen.rows), then scrolling from scroll_row.
+    let mut row_layout: Vec<(u32, u16)> = Vec::new();
+    let mut y = area.y + layout::HEADER_HEIGHT;
+    let y_end = area.y + area.height;
+    for r in 0..frozen.rows {
+        if y >= y_end {
+            break;
+        }
+        row_layout.push((r, y));
+        y += 1;
+    }
+    let mut r = app.scroll_row.max(frozen.rows);
+    while y < y_end && r <= layout::MAX_ROW {
+        row_layout.push((r, y));
+        y += 1;
+        r += 1;
+    }
+
+    let buf = f.buffer_mut();
+
+    // Corner + column headers.
+    let header_style = Style::default().fg(Color::Black).bg(Color::Gray);
+    fill_rect(
+        buf,
+        Rect::new(area.x, area.y, layout::ROW_HEADER_WIDTH, 1),
+        ' ',
+        header_style,
+    );
+    for &(col, cx, cw) in &col_layout {
+        let label = col_index_to_letters(col);
+        let style = if col == app.cursor_col {
+            header_style.add_modifier(Modifier::BOLD).bg(Color::Cyan)
+        } else {
+            header_style
+        };
+        fill_rect(buf, Rect::new(cx, area.y, cw, 1), ' ', style);
+        let centered = center(&label, cw as usize);
+        buf.set_stringn(cx, area.y, &centered, cw as usize, style);
+    }
+
+    // Row headers.
+    for &(row, ry) in &row_layout {
+        let label = format!("{}", row + 1);
+        let style = if row == app.cursor_row {
+            header_style.add_modifier(Modifier::BOLD).bg(Color::Cyan)
+        } else {
+            header_style
+        };
+        let cell = Rect::new(area.x, ry, layout::ROW_HEADER_WIDTH, 1);
+        fill_rect(buf, cell, ' ', style);
+        let padded = right_align(&label, layout::ROW_HEADER_WIDTH as usize - 1);
+        buf.set_stringn(
+            area.x,
+            ry,
+            &padded,
+            layout::ROW_HEADER_WIDTH as usize,
+            style,
+        );
+    }
+
+    let sel = app.selection();
+
+    // Body cells.
+    for &(row, ry) in &row_layout {
+        for &(col, cx, cw) in &col_layout {
+            let in_sel = sel.contains(row, col);
+            let is_cursor = row == app.cursor_row && col == app.cursor_col;
+
+            let mut style = cell_style(app, si, row, col);
+            if is_cursor {
+                style = style
+                    .bg(Color::Blue)
+                    .fg(Color::White)
+                    .add_modifier(Modifier::BOLD);
+            } else if in_sel {
+                style = style.bg(Color::Rgb(40, 60, 90));
+            }
+
+            let rect = Rect::new(cx, ry, cw, 1);
+            fill_rect(buf, rect, ' ', style);
+
+            let text = app.wb.display_cell(si, row, col);
+            if !text.is_empty() {
+                let right = matches!(
+                    app.wb.sheets[si].get(row, col),
+                    Some(Cell::Number(_))
+                        | Some(Cell::Formula {
+                            cached: crate::core::CellValue::Number(_),
+                            ..
+                        })
+                );
+                let halign = explicit_halign(app, si, row, col);
+                let aligned = align_in(&text, cw as usize, halign.unwrap_or(right));
+                buf.set_stringn(cx, ry, &aligned, cw as usize, style);
+            }
+
+            app.cell_rects.push((row, col, cx, ry, cw, 1));
+        }
+    }
+
+    // Draw a thin separator after frozen regions for orientation.
+    if frozen.cols > 0
+        && let Some(&(_, fx, fw)) = col_layout.iter().find(|&&(c, _, _)| c == frozen.cols - 1)
+    {
+        let sep_x = fx + fw;
+        if sep_x < x_end {
+            for &(_, ry) in &row_layout {
+                buf[(sep_x, ry)].set_fg(Color::DarkGray);
+            }
+        }
+    }
+}
+
+/// Resolve the alignment of a cell: explicit style halign, else `default_right`.
+fn align_in(text: &str, width: usize, right: bool) -> String {
+    let tw = UnicodeWidthStr::width(text);
+    if tw > width {
+        return truncate_ellipsis(text, width);
+    }
+    let pad = width - tw;
+    if right {
+        format!("{}{}", " ".repeat(pad), text)
+    } else {
+        format!("{}{}", text, " ".repeat(pad))
+    }
+}
+
+/// Returns an explicit alignment (true=right) if the cell's style pins one.
+fn explicit_halign(app: &App, si: usize, row: u32, col: u32) -> Option<bool> {
+    let sheet = &app.wb.sheets[si];
+    let style_idx = sheet.style_at(row, col)?;
+    let style = app.wb.styles.get(style_idx)?;
+    match style.halign {
+        HAlign::Left | HAlign::Fill | HAlign::Justify => Some(false),
+        HAlign::Right => Some(true),
+        HAlign::Center | HAlign::CenterContinuous | HAlign::Distributed => None, // handled as left
+        HAlign::General => None,
+    }
+}
+
+fn cell_style(app: &App, si: usize, row: u32, col: u32) -> Style {
+    let mut style = Style::default();
+    let sheet = &app.wb.sheets[si];
+    if let Some(idx) = sheet.style_at(row, col)
+        && let Some(cs) = app.wb.styles.get(idx)
+    {
+        if cs.font.bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        if cs.font.italic {
+            style = style.add_modifier(Modifier::ITALIC);
+        }
+        if let Some(argb) = cs.font.color.0 {
+            style = style.fg(argb_to_color(argb));
+        }
+    }
+    // Errors stand out in red.
+    if matches!(
+        sheet.get(row, col),
+        Some(Cell::Error(_))
+            | Some(Cell::Formula {
+                cached: crate::core::CellValue::Error(_),
+                ..
+            })
+    ) {
+        style = style.fg(Color::Red);
+    }
+    style
+}
+
+fn argb_to_color(argb: u32) -> Color {
+    Color::Rgb(
+        ((argb >> 16) & 0xFF) as u8,
+        ((argb >> 8) & 0xFF) as u8,
+        (argb & 0xFF) as u8,
+    )
+}
+
+fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
+    app.tab_rects.clear();
+    let active = app.active_sheet_idx();
+    let mut x = area.x;
+    let buf = f.buffer_mut();
+    fill_rect(buf, area, ' ', Style::default().bg(Color::Rgb(30, 30, 30)));
+    for (i, sheet) in app.wb.sheets.iter().enumerate() {
+        let label = format!(" {} ", sheet.name);
+        let w = (label.width() as u16).min(area.width.saturating_sub(x - area.x));
+        if w == 0 {
+            break;
+        }
+        let style = if i == active {
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White).bg(Color::Rgb(60, 60, 60))
+        };
+        buf.set_stringn(x, area.y, &label, w as usize, style);
+        app.tab_rects.push((i, x, area.y, w));
+        x += w + 1;
+        if x >= area.x + area.width {
+            break;
+        }
+    }
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    let mode = match app.mode {
+        Mode::Normal => "NORMAL",
+        Mode::Edit => "EDIT",
+        Mode::Dialog => "COMMAND",
+    };
+    let modified = if app.modified { " *" } else { "" };
+    let si = app.active_sheet_idx();
+    let kind = cell_kind(app, si, app.cursor_row, app.cursor_col);
+    let range = if app.has_range_selection() {
+        let sel = app.selection();
+        format!(" [{}x{}]", sel.rows(), sel.cols())
+    } else {
+        String::new()
+    };
+
+    let left = Line::from(vec![
+        Span::styled(
+            format!(" {mode} "),
+            Style::default()
+                .fg(Color::Black)
+                .bg(match app.mode {
+                    Mode::Normal => Color::Green,
+                    Mode::Edit => Color::Yellow,
+                    Mode::Dialog => Color::Magenta,
+                })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(format!(
+            " {}{}{} · {} · {} ",
+            app.cursor_label(),
+            modified,
+            range,
+            kind,
+            app.status
+        )),
+    ]);
+    f.render_widget(
+        Paragraph::new(left).style(Style::default().bg(Color::Rgb(20, 20, 20))),
+        area,
+    );
+}
+
+fn cell_kind(app: &App, si: usize, row: u32, col: u32) -> &'static str {
+    match app.wb.sheets[si].get(row, col) {
+        None | Some(Cell::Empty) => "empty",
+        Some(Cell::Number(_)) => "number",
+        Some(Cell::Text(_)) => "text",
+        Some(Cell::Bool(_)) => "bool",
+        Some(Cell::Error(_)) => "error",
+        Some(Cell::Formula { .. }) => "formula",
+    }
+}
+
+fn draw_dialog(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
+    let Some(dialog) = app.dialog else { return };
+    let title = match dialog {
+        Dialog::GoTo => "Go to cell (A1)",
+        Dialog::Find => "Find",
+        Dialog::SaveAs => "Save as (path)",
+        Dialog::Command => "Command",
+        Dialog::ConfirmQuit => "Unsaved changes — quit? (y/n)",
+    };
+    let w = area.width.clamp(20, 60);
+    let h = 3;
+    let rect = Rect::new(
+        area.x + (area.width.saturating_sub(w)) / 2,
+        area.y + (area.height.saturating_sub(h)) / 2,
+        w,
+        h,
+    );
+    f.render_widget(Clear, rect);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan))
+        .title(title);
+    let inner = block.inner(rect);
+    f.render_widget(block, rect);
+    if dialog == Dialog::ConfirmQuit {
+        f.render_widget(
+            Paragraph::new("y = quit without saving · n/Esc = cancel"),
+            inner,
+        );
+    } else {
+        f.render_widget(editor.widget(), inner);
+    }
+}
+
+// ---- low-level buffer helpers ---------------------------------------------
+
+fn fill_rect(buf: &mut Buffer, rect: Rect, ch: char, style: Style) {
+    for yy in rect.y..rect.y.saturating_add(rect.height) {
+        for xx in rect.x..rect.x.saturating_add(rect.width) {
+            if xx < buf.area.right() && yy < buf.area.bottom() {
+                let cell = &mut buf[(xx, yy)];
+                cell.set_char(ch);
+                cell.set_style(style);
+            }
+        }
+    }
+}
+
+fn truncate_ellipsis(s: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    if UnicodeWidthStr::width(s) <= width {
+        return s.to_string();
+    }
+    if width == 1 {
+        return "…".to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + cw > width - 1 {
+            break;
+        }
+        out.push(ch);
+        used += cw;
+    }
+    out.push('…');
+    out
+}
+
+fn center(s: &str, width: usize) -> String {
+    let w = UnicodeWidthStr::width(s);
+    if w >= width {
+        return truncate_ellipsis(s, width);
+    }
+    let left = (width - w) / 2;
+    let right = width - w - left;
+    format!("{}{}{}", " ".repeat(left), s, " ".repeat(right))
+}
+
+fn right_align(s: &str, width: usize) -> String {
+    let w = UnicodeWidthStr::width(s);
+    if w >= width {
+        return s.to_string();
+    }
+    format!("{}{}", " ".repeat(width - w), s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ellipsis_truncation() {
+        assert_eq!(truncate_ellipsis("hello", 10), "hello");
+        assert_eq!(truncate_ellipsis("hello", 3), "he…");
+        assert_eq!(truncate_ellipsis("hello", 1), "…");
+        assert_eq!(truncate_ellipsis("", 0), "");
+    }
+
+    #[test]
+    fn alignment() {
+        assert_eq!(align_in("7", 4, true), "   7");
+        assert_eq!(align_in("hi", 4, false), "hi  ");
+        // Overflow truncates regardless of side.
+        assert_eq!(align_in("longtext", 4, true), "lon…");
+    }
+
+    #[test]
+    fn header_labels() {
+        assert_eq!(col_index_to_letters(0), "A");
+        assert_eq!(center("A", 5), "  A  ");
+        assert_eq!(right_align("3", 4), "   3");
+    }
+}
