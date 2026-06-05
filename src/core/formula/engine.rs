@@ -136,10 +136,10 @@ impl Engine {
                 if area <= ENUM_THRESHOLD {
                     for r in rg.r0..=rg.r1 {
                         for c in rg.c0..=rg.c1 {
-                            if let Some(&prec_id) = index.get(&(rg.sheet, r, c)) {
-                                if prec_id != dependent {
-                                    precedents.insert(prec_id);
-                                }
+                            if let Some(&prec_id) = index.get(&(rg.sheet, r, c))
+                                && prec_id != dependent
+                            {
+                                precedents.insert(prec_id);
                             }
                         }
                     }
