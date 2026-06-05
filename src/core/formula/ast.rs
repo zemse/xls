@@ -22,7 +22,11 @@ pub enum Expr {
     /// Unary prefix/postfix operator applied to an expression.
     Unary { op: UnaryOp, expr: Box<Expr> },
     /// Binary operator.
-    Binary { op: BinaryOp, lhs: Box<Expr>, rhs: Box<Expr> },
+    Binary {
+        op: BinaryOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
     /// A function call: name (upper-cased by the parser) + arguments.
     Func { name: String, args: Vec<Expr> },
     /// An array constant `{1,2;3,4}` as rows of expressions.
@@ -51,10 +55,18 @@ pub struct Reference {
 
 impl Reference {
     pub fn cell(sheet: SheetSpec, addr: CellAddress) -> Reference {
-        Reference { sheet, start: addr, end: None }
+        Reference {
+            sheet,
+            start: addr,
+            end: None,
+        }
     }
     pub fn range(sheet: SheetSpec, start: CellAddress, end: CellAddress) -> Reference {
-        Reference { sheet, start, end: Some(end) }
+        Reference {
+            sheet,
+            start,
+            end: Some(end),
+        }
     }
     pub fn is_range(&self) -> bool {
         self.end.is_some()
@@ -107,7 +119,12 @@ impl BinaryOp {
             BinaryOp::Mul | BinaryOp::Div => 4,
             BinaryOp::Add | BinaryOp::Sub => 3,
             BinaryOp::Concat => 2,
-            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => 1,
+            BinaryOp::Eq
+            | BinaryOp::Ne
+            | BinaryOp::Lt
+            | BinaryOp::Le
+            | BinaryOp::Gt
+            | BinaryOp::Ge => 1,
         }
     }
 

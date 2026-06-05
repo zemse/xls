@@ -156,7 +156,10 @@ pub struct StyleTable {
 
 impl Default for StyleTable {
     fn default() -> Self {
-        let mut t = StyleTable { styles: Vec::new(), index: std::collections::HashMap::new() };
+        let mut t = StyleTable {
+            styles: Vec::new(),
+            index: std::collections::HashMap::new(),
+        };
         t.intern(CellStyle::default());
         t
     }

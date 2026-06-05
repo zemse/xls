@@ -17,11 +17,21 @@ pub struct CellAddress {
 
 impl CellAddress {
     pub const fn new(row: u32, col: u32) -> Self {
-        CellAddress { row, col, abs_row: false, abs_col: false }
+        CellAddress {
+            row,
+            col,
+            abs_row: false,
+            abs_col: false,
+        }
     }
 
     pub const fn absolute(row: u32, col: u32) -> Self {
-        CellAddress { row, col, abs_row: true, abs_col: true }
+        CellAddress {
+            row,
+            col,
+            abs_row: true,
+            abs_col: true,
+        }
     }
 
     /// Parse an A1-style reference such as `A1`, `$A$1`, `B$10`.
@@ -58,7 +68,12 @@ impl CellAddress {
         if row1 == 0 {
             return None;
         }
-        Some(CellAddress { row: row1 - 1, col, abs_row, abs_col })
+        Some(CellAddress {
+            row: row1 - 1,
+            col,
+            abs_row,
+            abs_col,
+        })
     }
 
     /// Render as A1, honoring the absolute flags (`$A$1`).
@@ -91,13 +106,21 @@ impl CellAddress {
             format!("R{}", self.row + 1)
         } else {
             let d = self.row as i64 - base.row as i64;
-            if d == 0 { "R".to_string() } else { format!("R[{d}]") }
+            if d == 0 {
+                "R".to_string()
+            } else {
+                format!("R[{d}]")
+            }
         };
         let c = if self.abs_col {
             format!("C{}", self.col + 1)
         } else {
             let d = self.col as i64 - base.col as i64;
-            if d == 0 { "C".to_string() } else { format!("C[{d}]") }
+            if d == 0 {
+                "C".to_string()
+            } else {
+                format!("C[{d}]")
+            }
         };
         format!("{r}{c}")
     }
@@ -120,7 +143,12 @@ impl CellAddress {
         if i != bytes.len() {
             return None;
         }
-        Some(CellAddress { row, col, abs_row, abs_col })
+        Some(CellAddress {
+            row,
+            col,
+            abs_row,
+            abs_col,
+        })
     }
 }
 
@@ -183,19 +211,35 @@ impl CellRange {
         let (r0, r1) = (start.row.min(end.row), start.row.max(end.row));
         let (c0, c1) = (start.col.min(end.col), start.col.max(end.col));
         CellRange {
-            start: CellAddress { row: r0, col: c0, abs_row: start.abs_row, abs_col: start.abs_col },
-            end: CellAddress { row: r1, col: c1, abs_row: end.abs_row, abs_col: end.abs_col },
+            start: CellAddress {
+                row: r0,
+                col: c0,
+                abs_row: start.abs_row,
+                abs_col: start.abs_col,
+            },
+            end: CellAddress {
+                row: r1,
+                col: c1,
+                abs_row: end.abs_row,
+                abs_col: end.abs_col,
+            },
         }
     }
 
     pub fn single(addr: CellAddress) -> Self {
-        CellRange { start: addr, end: addr }
+        CellRange {
+            start: addr,
+            end: addr,
+        }
     }
 
     /// Parse `A1:B10` (or a single `A1`).
     pub fn parse_a1(s: &str) -> Option<CellRange> {
         if let Some((a, b)) = s.split_once(':') {
-            Some(CellRange::new(CellAddress::parse_a1(a)?, CellAddress::parse_a1(b)?))
+            Some(CellRange::new(
+                CellAddress::parse_a1(a)?,
+                CellAddress::parse_a1(b)?,
+            ))
         } else {
             Some(CellRange::single(CellAddress::parse_a1(s)?))
         }
@@ -245,7 +289,9 @@ pub fn col_letters_to_index(letters: &str) -> Option<u32> {
         if !c.is_ascii_uppercase() {
             return None;
         }
-        idx = idx.checked_mul(26)?.checked_add((c as u32 - 'A' as u32) + 1)?;
+        idx = idx
+            .checked_mul(26)?
+            .checked_add((c as u32 - 'A' as u32) + 1)?;
     }
     Some(idx - 1)
 }
@@ -271,7 +317,15 @@ mod tests {
 
     #[test]
     fn col_roundtrip() {
-        for (idx, s) in [(0u32, "A"), (25, "Z"), (26, "AA"), (27, "AB"), (701, "ZZ"), (702, "AAA"), (16383, "XFD")] {
+        for (idx, s) in [
+            (0u32, "A"),
+            (25, "Z"),
+            (26, "AA"),
+            (27, "AB"),
+            (701, "ZZ"),
+            (702, "AAA"),
+            (16383, "XFD"),
+        ] {
             assert_eq!(col_index_to_letters(idx), s);
             assert_eq!(col_letters_to_index(s), Some(idx));
         }
@@ -292,7 +346,12 @@ mod tests {
 
     #[test]
     fn a1_display() {
-        let a = CellAddress { row: 9, col: 2, abs_row: true, abs_col: true };
+        let a = CellAddress {
+            row: 9,
+            col: 2,
+            abs_row: true,
+            abs_col: true,
+        };
         assert_eq!(a.to_a1(), "$C$10");
         assert_eq!(a.to_a1_relative(), "C10");
     }

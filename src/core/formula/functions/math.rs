@@ -2,7 +2,7 @@
 
 use std::cell::Cell as StdCell;
 
-use super::{collect_numbers, Criteria, Registry, VARIADIC};
+use super::{Criteria, Registry, VARIADIC, collect_numbers};
 use crate::core::error::CellError;
 use crate::core::formula::coerce::to_number;
 use crate::core::formula::context::Context;
@@ -40,38 +40,114 @@ pub fn register(r: &mut Registry) {
     r.add("MOD", 2, 2, false, mod_fn);
     r.add("QUOTIENT", 2, 2, false, quotient);
     r.add("POWER", 2, 2, false, power);
-    r.add("SQRT", 1, 1, false, |_, a| guarded(a, |x| if x < 0.0 { Err(CellError::Num) } else { Ok(x.sqrt()) }));
-    r.add("SQRTPI", 1, 1, false, |_, a| guarded(a, |x| if x < 0.0 { Err(CellError::Num) } else { Ok((x * std::f64::consts::PI).sqrt()) }));
+    r.add("SQRT", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x < 0.0 {
+                Err(CellError::Num)
+            } else {
+                Ok(x.sqrt())
+            }
+        })
+    });
+    r.add("SQRTPI", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x < 0.0 {
+                Err(CellError::Num)
+            } else {
+                Ok((x * std::f64::consts::PI).sqrt())
+            }
+        })
+    });
     r.add("EXP", 1, 1, false, |_, a| unary(a, f64::exp));
-    r.add("LN", 1, 1, false, |_, a| guarded(a, |x| if x <= 0.0 { Err(CellError::Num) } else { Ok(x.ln()) }));
-    r.add("LOG10", 1, 1, false, |_, a| guarded(a, |x| if x <= 0.0 { Err(CellError::Num) } else { Ok(x.log10()) }));
+    r.add("LN", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x <= 0.0 {
+                Err(CellError::Num)
+            } else {
+                Ok(x.ln())
+            }
+        })
+    });
+    r.add("LOG10", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x <= 0.0 {
+                Err(CellError::Num)
+            } else {
+                Ok(x.log10())
+            }
+        })
+    });
     r.add("LOG", 1, 2, false, log);
 
     // constants
-    r.add("PI", 0, 0, false, |_, _| Value::Number(std::f64::consts::PI));
+    r.add("PI", 0, 0, false, |_, _| {
+        Value::Number(std::f64::consts::PI)
+    });
 
     // trig
     r.add("SIN", 1, 1, false, |_, a| unary(a, f64::sin));
     r.add("COS", 1, 1, false, |_, a| unary(a, f64::cos));
     r.add("TAN", 1, 1, false, |_, a| unary(a, f64::tan));
-    r.add("ASIN", 1, 1, false, |_, a| guarded(a, |x| if !(-1.0..=1.0).contains(&x) { Err(CellError::Num) } else { Ok(x.asin()) }));
-    r.add("ACOS", 1, 1, false, |_, a| guarded(a, |x| if !(-1.0..=1.0).contains(&x) { Err(CellError::Num) } else { Ok(x.acos()) }));
+    r.add("ASIN", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if !(-1.0..=1.0).contains(&x) {
+                Err(CellError::Num)
+            } else {
+                Ok(x.asin())
+            }
+        })
+    });
+    r.add("ACOS", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if !(-1.0..=1.0).contains(&x) {
+                Err(CellError::Num)
+            } else {
+                Ok(x.acos())
+            }
+        })
+    });
     r.add("ATAN", 1, 1, false, |_, a| unary(a, f64::atan));
     r.add("ATAN2", 2, 2, false, atan2);
     r.add("SINH", 1, 1, false, |_, a| unary(a, f64::sinh));
     r.add("COSH", 1, 1, false, |_, a| unary(a, f64::cosh));
     r.add("TANH", 1, 1, false, |_, a| unary(a, f64::tanh));
     r.add("ASINH", 1, 1, false, |_, a| unary(a, f64::asinh));
-    r.add("ACOSH", 1, 1, false, |_, a| guarded(a, |x| if x < 1.0 { Err(CellError::Num) } else { Ok(x.acosh()) }));
-    r.add("ATANH", 1, 1, false, |_, a| guarded(a, |x| if x.abs() >= 1.0 { Err(CellError::Num) } else { Ok(x.atanh()) }));
+    r.add("ACOSH", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x < 1.0 {
+                Err(CellError::Num)
+            } else {
+                Ok(x.acosh())
+            }
+        })
+    });
+    r.add("ATANH", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x.abs() >= 1.0 {
+                Err(CellError::Num)
+            } else {
+                Ok(x.atanh())
+            }
+        })
+    });
     r.add("SEC", 1, 1, false, |_, a| unary(a, |x| 1.0 / x.cos()));
     r.add("CSC", 1, 1, false, |_, a| unary(a, |x| 1.0 / x.sin()));
     r.add("COT", 1, 1, false, |_, a| unary(a, |x| 1.0 / x.tan()));
     r.add("SECH", 1, 1, false, |_, a| unary(a, |x| 1.0 / x.cosh()));
     r.add("CSCH", 1, 1, false, |_, a| unary(a, |x| 1.0 / x.sinh()));
     r.add("COTH", 1, 1, false, |_, a| unary(a, |x| 1.0 / x.tanh()));
-    r.add("ACOT", 1, 1, false, |_, a| unary(a, |x| std::f64::consts::FRAC_PI_2 - x.atan()));
-    r.add("ACOTH", 1, 1, false, |_, a| guarded(a, |x| if x.abs() <= 1.0 { Err(CellError::Num) } else { Ok((1.0 / x).atanh()) }));
+    r.add("ACOT", 1, 1, false, |_, a| {
+        unary(a, |x| std::f64::consts::FRAC_PI_2 - x.atan())
+    });
+    r.add("ACOTH", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x.abs() <= 1.0 {
+                Err(CellError::Num)
+            } else {
+                Ok((1.0 / x).atanh())
+            }
+        })
+    });
     r.add("DEGREES", 1, 1, false, |_, a| unary(a, f64::to_degrees));
     r.add("RADIANS", 1, 1, false, |_, a| unary(a, f64::to_radians));
 
@@ -94,7 +170,15 @@ pub fn register(r: &mut Registry) {
     r.add("DECIMAL", 2, 2, false, decimal);
     r.add("ARABIC", 1, 1, false, arabic);
     r.add("ROMAN", 1, 2, false, roman);
-    r.add("GAMMALN", 1, 1, false, |_, a| guarded(a, |x| if x <= 0.0 { Err(CellError::Num) } else { Ok(ln_gamma(x)) }));
+    r.add("GAMMALN", 1, 1, false, |_, a| {
+        guarded(a, |x| {
+            if x <= 0.0 {
+                Err(CellError::Num)
+            } else {
+                Ok(ln_gamma(x))
+            }
+        })
+    });
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -165,7 +249,11 @@ fn flat(ctx: &mut dyn Context, v: &Value) -> Vec<Value> {
 fn sumif(ctx: &mut dyn Context, args: &[Value]) -> Value {
     let range = flat(ctx, &args[0]);
     let crit = Criteria::parse(&single(&args[1]));
-    let sum_range = if args.len() == 3 { flat(ctx, &args[2]) } else { range.clone() };
+    let sum_range = if args.len() == 3 {
+        flat(ctx, &args[2])
+    } else {
+        range.clone()
+    };
     let mut total = 0.0;
     for (i, c) in range.iter().enumerate() {
         if crit.matches(c) {
@@ -195,7 +283,9 @@ fn sumifs(ctx: &mut dyn Context, args: &[Value]) -> Value {
     }
     let mut total = 0.0;
     for (idx, sv) in sum_range.iter().enumerate() {
-        let ok = pairs.iter().all(|(rng, crit)| rng.get(idx).map(|c| crit.matches(c)).unwrap_or(false));
+        let ok = pairs
+            .iter()
+            .all(|(rng, crit)| rng.get(idx).map(|c| crit.matches(c)).unwrap_or(false));
         if ok {
             if let Value::Number(x) = sv {
                 total += x;
@@ -213,7 +303,13 @@ fn sumproduct(ctx: &mut dyn Context, args: &[Value]) -> Value {
                 .iter()
                 .map(|v| match v {
                     Value::Number(n) => *n,
-                    Value::Bool(b) => if *b { 1.0 } else { 0.0 },
+                    Value::Bool(b) => {
+                        if *b {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
                     _ => 0.0,
                 })
                 .collect()
@@ -249,10 +345,18 @@ fn round_to(x: f64, digits: f64, mode: RoundMode) -> f64 {
     let rounded = match mode {
         RoundMode::Half => {
             // round half away from zero
-            if scaled >= 0.0 { (scaled + 0.5).floor() } else { (scaled - 0.5).ceil() }
+            if scaled >= 0.0 {
+                (scaled + 0.5).floor()
+            } else {
+                (scaled - 0.5).ceil()
+            }
         }
         RoundMode::Up => {
-            if scaled >= 0.0 { scaled.ceil() } else { scaled.floor() }
+            if scaled >= 0.0 {
+                scaled.ceil()
+            } else {
+                scaled.floor()
+            }
         }
         RoundMode::Down => scaled.trunc(),
     };
@@ -305,8 +409,17 @@ fn mround(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn trunc(_: &mut dyn Context, a: &[Value]) -> Value {
-    let digits = if a.len() == 2 { match n(a, 1) { Ok(d) => d, Err(e) => return Value::Error(e) } } else { 0.0 };
-    bin(&[a[0].clone(), Value::Number(digits)], |x, d| round_to(x, d, RoundMode::Down))
+    let digits = if a.len() == 2 {
+        match n(a, 1) {
+            Ok(d) => d,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0.0
+    };
+    bin(&[a[0].clone(), Value::Number(digits)], |x, d| {
+        round_to(x, d, RoundMode::Down)
+    })
 }
 
 fn int_fn(_: &mut dyn Context, a: &[Value]) -> Value {
@@ -317,9 +430,26 @@ fn int_fn(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn ceiling_math(_: &mut dyn Context, a: &[Value]) -> Value {
-    let x = match n(a, 0) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let sig = if a.len() >= 2 { match n(a, 1) { Ok(v) => v, Err(e) => return Value::Error(e) } } else { 1.0 };
-    let mode = if a.len() >= 3 { match n(a, 2) { Ok(v) => v, Err(e) => return Value::Error(e) } } else { 0.0 };
+    let x = match n(a, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let sig = if a.len() >= 2 {
+        match n(a, 1) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1.0
+    };
+    let mode = if a.len() >= 3 {
+        match n(a, 2) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0.0
+    };
     if sig == 0.0 {
         return Value::Number(0.0);
     }
@@ -335,9 +465,26 @@ fn ceiling_math(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn floor_math(_: &mut dyn Context, a: &[Value]) -> Value {
-    let x = match n(a, 0) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let sig = if a.len() >= 2 { match n(a, 1) { Ok(v) => v, Err(e) => return Value::Error(e) } } else { 1.0 };
-    let mode = if a.len() >= 3 { match n(a, 2) { Ok(v) => v, Err(e) => return Value::Error(e) } } else { 0.0 };
+    let x = match n(a, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let sig = if a.len() >= 2 {
+        match n(a, 1) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1.0
+    };
+    let mode = if a.len() >= 3 {
+        match n(a, 2) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0.0
+    };
     if sig == 0.0 {
         return Value::Number(0.0);
     }
@@ -383,8 +530,18 @@ fn floor(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn ceiling_precise(_: &mut dyn Context, a: &[Value]) -> Value {
-    let x = match n(a, 0) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let s = if a.len() >= 2 { match n(a, 1) { Ok(v) => v.abs(), Err(e) => return Value::Error(e) } } else { 1.0 };
+    let x = match n(a, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let s = if a.len() >= 2 {
+        match n(a, 1) {
+            Ok(v) => v.abs(),
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1.0
+    };
     if s == 0.0 {
         return Value::Number(0.0);
     }
@@ -392,8 +549,18 @@ fn ceiling_precise(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn floor_precise(_: &mut dyn Context, a: &[Value]) -> Value {
-    let x = match n(a, 0) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let s = if a.len() >= 2 { match n(a, 1) { Ok(v) => v.abs(), Err(e) => return Value::Error(e) } } else { 1.0 };
+    let x = match n(a, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let s = if a.len() >= 2 {
+        match n(a, 1) {
+            Ok(v) => v.abs(),
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        1.0
+    };
     if s == 0.0 {
         return Value::Number(0.0);
     }
@@ -434,7 +601,13 @@ fn odd(_: &mut dyn Context, a: &[Value]) -> Value {
 
 fn sign(_: &mut dyn Context, a: &[Value]) -> Value {
     match n(a, 0) {
-        Ok(x) => Value::Number(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }),
+        Ok(x) => Value::Number(if x > 0.0 {
+            1.0
+        } else if x < 0.0 {
+            -1.0
+        } else {
+            0.0
+        }),
         Err(e) => Value::Error(e),
     }
 }
@@ -480,8 +653,18 @@ fn power(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn log(_: &mut dyn Context, a: &[Value]) -> Value {
-    let x = match n(a, 0) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let base = if a.len() == 2 { match n(a, 1) { Ok(v) => v, Err(e) => return Value::Error(e) } } else { 10.0 };
+    let x = match n(a, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let base = if a.len() == 2 {
+        match n(a, 1) {
+            Ok(v) => v,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        10.0
+    };
     if x <= 0.0 || base <= 0.0 || base == 1.0 {
         return Value::Error(CellError::Num);
     }
@@ -653,7 +836,10 @@ thread_local! {
 
 fn seed() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0x9E3779B9);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E3779B9);
     nanos | 1
 }
 
@@ -692,9 +878,22 @@ fn randbetween(_: &mut dyn Context, a: &[Value]) -> Value {
 // --- base / roman ----------------------------------------------------------
 
 fn base(_: &mut dyn Context, a: &[Value]) -> Value {
-    let num = match n(a, 0) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let radix = match n(a, 1) { Ok(v) => v, Err(e) => return Value::Error(e) };
-    let min_len = if a.len() == 3 { match n(a, 2) { Ok(v) => v as usize, Err(e) => return Value::Error(e) } } else { 0 };
+    let num = match n(a, 0) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let radix = match n(a, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let min_len = if a.len() == 3 {
+        match n(a, 2) {
+            Ok(v) => v as usize,
+            Err(e) => return Value::Error(e),
+        }
+    } else {
+        0
+    };
     if num < 0.0 || !(2.0..=36.0).contains(&radix) {
         return Value::Error(CellError::Num);
     }
@@ -723,7 +922,10 @@ fn decimal(_: &mut dyn Context, a: &[Value]) -> Value {
         Value::Number(n) => crate::core::value::format_number_general(*n),
         _ => return Value::Error(CellError::Value),
     };
-    let radix = match n(a, 1) { Ok(v) => v, Err(e) => return Value::Error(e) };
+    let radix = match n(a, 1) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
     if !(2.0..=36.0).contains(&radix) {
         return Value::Error(CellError::Num);
     }
@@ -771,13 +973,27 @@ fn arabic(_: &mut dyn Context, a: &[Value]) -> Value {
 }
 
 fn roman(_: &mut dyn Context, a: &[Value]) -> Value {
-    let num = match n(a, 0) { Ok(v) => v.trunc() as i64, Err(e) => return Value::Error(e) };
+    let num = match n(a, 0) {
+        Ok(v) => v.trunc() as i64,
+        Err(e) => return Value::Error(e),
+    };
     if !(0..=3999).contains(&num) {
         return Value::Error(CellError::Value);
     }
     let table = [
-        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
-        (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
     ];
     let mut v = num;
     let mut out = String::new();
@@ -821,13 +1037,22 @@ pub fn ln_gamma(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::formula::functions::testutil::{rng, TestCtx};
+    use crate::core::formula::functions::testutil::{TestCtx, rng};
 
     #[test]
     fn sum_and_product() {
         let mut c = TestCtx::new();
-        assert_eq!(sum(&mut c, &[Value::Number(1.0), Value::Number(2.0), Value::Number(3.0)]), Value::Number(6.0));
-        assert_eq!(product(&mut c, &[Value::Number(2.0), Value::Number(3.0)]), Value::Number(6.0));
+        assert_eq!(
+            sum(
+                &mut c,
+                &[Value::Number(1.0), Value::Number(2.0), Value::Number(3.0)]
+            ),
+            Value::Number(6.0)
+        );
+        assert_eq!(
+            product(&mut c, &[Value::Number(2.0), Value::Number(3.0)]),
+            Value::Number(6.0)
+        );
     }
 
     #[test]
@@ -843,18 +1068,36 @@ mod tests {
     #[test]
     fn rounding() {
         let mut c = TestCtx::new();
-        assert_eq!(round(&mut c, &[Value::Number(2.5), Value::Number(0.0)]), Value::Number(3.0));
-        assert_eq!(round(&mut c, &[Value::Number(-2.5), Value::Number(0.0)]), Value::Number(-3.0));
-        assert_eq!(round(&mut c, &[Value::Number(3.14159), Value::Number(2.0)]), Value::Number(3.14));
-        assert_eq!(rounddown(&mut c, &[Value::Number(3.99), Value::Number(0.0)]), Value::Number(3.0));
+        assert_eq!(
+            round(&mut c, &[Value::Number(2.5), Value::Number(0.0)]),
+            Value::Number(3.0)
+        );
+        assert_eq!(
+            round(&mut c, &[Value::Number(-2.5), Value::Number(0.0)]),
+            Value::Number(-3.0)
+        );
+        assert_eq!(
+            round(&mut c, &[Value::Number(3.14159), Value::Number(2.0)]),
+            Value::Number(3.14)
+        );
+        assert_eq!(
+            rounddown(&mut c, &[Value::Number(3.99), Value::Number(0.0)]),
+            Value::Number(3.0)
+        );
     }
 
     #[test]
     fn mod_and_int() {
         let mut c = TestCtx::new();
-        assert_eq!(mod_fn(&mut c, &[Value::Number(-3.0), Value::Number(2.0)]), Value::Number(1.0));
+        assert_eq!(
+            mod_fn(&mut c, &[Value::Number(-3.0), Value::Number(2.0)]),
+            Value::Number(1.0)
+        );
         assert_eq!(int_fn(&mut c, &[Value::Number(-2.5)]), Value::Number(-3.0));
-        assert_eq!(mod_fn(&mut c, &[Value::Number(5.0), Value::Number(0.0)]), Value::Error(CellError::Div0));
+        assert_eq!(
+            mod_fn(&mut c, &[Value::Number(5.0), Value::Number(0.0)]),
+            Value::Error(CellError::Div0)
+        );
     }
 
     #[test]
@@ -872,15 +1115,27 @@ mod tests {
     fn fact_and_combin() {
         let mut c = TestCtx::new();
         assert_eq!(fact(&mut c, &[Value::Number(5.0)]), Value::Number(120.0));
-        assert_eq!(combin(&mut c, &[Value::Number(5.0), Value::Number(2.0)]), Value::Number(10.0));
-        assert_eq!(fact(&mut c, &[Value::Number(-1.0)]), Value::Error(CellError::Num));
+        assert_eq!(
+            combin(&mut c, &[Value::Number(5.0), Value::Number(2.0)]),
+            Value::Number(10.0)
+        );
+        assert_eq!(
+            fact(&mut c, &[Value::Number(-1.0)]),
+            Value::Error(CellError::Num)
+        );
     }
 
     #[test]
     fn roman_arabic() {
         let mut c = TestCtx::new();
-        assert_eq!(roman(&mut c, &[Value::Number(1994.0)]), Value::Text("MCMXCIV".into()));
-        assert_eq!(arabic(&mut c, &[Value::Text("MCMXCIV".into())]), Value::Number(1994.0));
+        assert_eq!(
+            roman(&mut c, &[Value::Number(1994.0)]),
+            Value::Text("MCMXCIV".into())
+        );
+        assert_eq!(
+            arabic(&mut c, &[Value::Text("MCMXCIV".into())]),
+            Value::Number(1994.0)
+        );
     }
 
     #[test]

@@ -32,7 +32,12 @@ pub enum Format {
 impl Format {
     /// Guess the format from a path's extension.
     pub fn from_path(path: &Path) -> Option<Format> {
-        match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref()
+        {
             Some("xlsx") | Some("xlsm") => Some(Format::Xlsx),
             Some("xls") => Some(Format::Xls),
             Some("csv") | Some("tsv") | Some("txt") => Some(Format::Csv),
@@ -70,8 +75,18 @@ pub fn open_path(path: &Path) -> Result<Workbook> {
         Format::Xls => xls::read_path(path),
         Format::Csv => {
             let f = std::fs::File::open(path)?;
-            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Sheet1").to_string();
-            csv::read_csv(f, &csv::CsvReadOptions { sheet_name: name, ..Default::default() })
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Sheet1")
+                .to_string();
+            csv::read_csv(
+                f,
+                &csv::CsvReadOptions {
+                    sheet_name: name,
+                    ..Default::default()
+                },
+            )
         }
     }
 }
@@ -79,15 +94,19 @@ pub fn open_path(path: &Path) -> Result<Workbook> {
 /// Save a workbook to a path, dispatching on its extension. For CSV the active
 /// sheet (or sheet 0) is written.
 pub fn save_path(wb: &Workbook, path: &Path) -> Result<()> {
-    let fmt = Format::from_path(path).ok_or_else(|| {
-        Error::Other(format!("cannot determine format for {}", path.display()))
-    })?;
+    let fmt = Format::from_path(path)
+        .ok_or_else(|| Error::Other(format!("cannot determine format for {}", path.display())))?;
     match fmt {
         Format::Xlsx => xlsx::write_path(wb, path),
         Format::Xls => xls::write_path(wb, path),
         Format::Csv => {
             let f = std::fs::File::create(path)?;
-            csv::write_csv(wb, wb.active_sheet.min(wb.sheets.len().saturating_sub(1)), f, &csv::CsvWriteOptions::default())
+            csv::write_csv(
+                wb,
+                wb.active_sheet.min(wb.sheets.len().saturating_sub(1)),
+                f,
+                &csv::CsvWriteOptions::default(),
+            )
         }
     }
 }

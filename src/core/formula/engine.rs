@@ -57,7 +57,10 @@ pub struct RecalcReport {
 
 impl Engine {
     pub fn new() -> Self {
-        Engine { registry: Registry::standard(), ast_cache: HashMap::new() }
+        Engine {
+            registry: Registry::standard(),
+            ast_cache: HashMap::new(),
+        }
     }
 
     fn parse_cached(&mut self, text: &str) -> Result<std::rc::Rc<Expr>, String> {
@@ -100,8 +103,11 @@ impl Engine {
         }
 
         // Index from coord → node id.
-        let index: HashMap<Coord, usize> =
-            formulas.iter().enumerate().map(|(i, (c, _))| (*c, i)).collect();
+        let index: HashMap<Coord, usize> = formulas
+            .iter()
+            .enumerate()
+            .map(|(i, (c, _))| (*c, i))
+            .collect();
 
         // 2. Extract referenced ranges per formula.
         let mut ranges: Vec<Vec<RangeDep>> = Vec::with_capacity(formulas.len());
@@ -165,7 +171,11 @@ impl Engine {
                 let mut ev = Evaluator::new(
                     wb,
                     &self.registry,
-                    CellRef { sheet: si, row, col },
+                    CellRef {
+                        sheet: si,
+                        row,
+                        col,
+                    },
                     now,
                     today,
                 );
@@ -180,14 +190,26 @@ impl Engine {
             let (coord, _) = &formulas[node];
             let (si, row, col) = *coord;
             report.circular.push((si, row, col));
-            write_cached(wb, si, row, col, crate::core::value::CellValue::Error(CellError::Ref));
+            write_cached(
+                wb,
+                si,
+                row,
+                col,
+                crate::core::value::CellValue::Error(CellError::Ref),
+            );
         }
 
         report
     }
 }
 
-fn write_cached(wb: &mut Workbook, si: usize, row: u32, col: u32, value: crate::core::value::CellValue) {
+fn write_cached(
+    wb: &mut Workbook,
+    si: usize,
+    row: u32,
+    col: u32,
+    value: crate::core::value::CellValue,
+) {
     if let Some(sheet) = wb.sheets.get_mut(si) {
         if let Some(Cell::Formula { cached, .. }) = sheet.cells.get_mut(&(row, col)) {
             *cached = value;
@@ -256,9 +278,13 @@ mod tests {
     use crate::core::model::Cell;
 
     fn set_formula(wb: &mut Workbook, a1: &str, f: &str) {
-        wb.sheet_mut(0)
-            .unwrap()
-            .set_a1(a1, Cell::Formula { expr: f.to_string(), cached: crate::core::value::CellValue::Empty });
+        wb.sheet_mut(0).unwrap().set_a1(
+            a1,
+            Cell::Formula {
+                expr: f.to_string(),
+                cached: crate::core::value::CellValue::Empty,
+            },
+        );
     }
 
     #[test]
@@ -269,8 +295,14 @@ mod tests {
         set_formula(&mut wb, "A3", "=A2+5");
         let mut eng = Engine::new();
         eng.recalc(&mut wb);
-        assert_eq!(wb.sheet_mut(0).unwrap().value(1, 0), crate::core::value::CellValue::Number(20.0));
-        assert_eq!(wb.sheet_mut(0).unwrap().value(2, 0), crate::core::value::CellValue::Number(25.0));
+        assert_eq!(
+            wb.sheet_mut(0).unwrap().value(1, 0),
+            crate::core::value::CellValue::Number(20.0)
+        );
+        assert_eq!(
+            wb.sheet_mut(0).unwrap().value(2, 0),
+            crate::core::value::CellValue::Number(25.0)
+        );
     }
 
     #[test]

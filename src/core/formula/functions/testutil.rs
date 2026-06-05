@@ -22,7 +22,11 @@ impl TestCtx {
         TestCtx {
             cells: HashMap::new(),
             sheets: vec!["Sheet1".to_string()],
-            current: CellRef { sheet: 0, row: 0, col: 0 },
+            current: CellRef {
+                sheet: 0,
+                row: 0,
+                col: 0,
+            },
             now: 45000.5,
             today: 45000.0,
         }
@@ -63,13 +67,18 @@ impl Context for TestCtx {
         self.sheets.len()
     }
     fn sheet_index(&self, name: &str) -> Option<usize> {
-        self.sheets.iter().position(|s| s.eq_ignore_ascii_case(name))
+        self.sheets
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(name))
     }
     fn sheet_name(&self, idx: usize) -> Option<String> {
         self.sheets.get(idx).cloned()
     }
     fn cell(&mut self, sheet: usize, row: u32, col: u32) -> Value {
-        self.cells.get(&(sheet, row, col)).cloned().unwrap_or(Value::Empty)
+        self.cells
+            .get(&(sheet, row, col))
+            .cloned()
+            .unwrap_or(Value::Empty)
     }
     fn now_serial(&self) -> f64 {
         self.now

@@ -52,10 +52,7 @@ impl DateSystem {
         let frac = days.fract();
         let date = base.checked_add_signed(Duration::days(whole))?;
         let secs = (frac * 86400.0).round() as i64;
-        let time = NaiveTime::from_num_seconds_from_midnight_opt(
-            (secs % 86400) as u32,
-            0,
-        )?;
+        let time = NaiveTime::from_num_seconds_from_midnight_opt((secs % 86400) as u32, 0)?;
         let mut dt = NaiveDateTime::new(date, time);
         if secs >= 86400 {
             dt += Duration::days(1);
@@ -123,11 +120,20 @@ mod tests {
     fn known_1900_dates() {
         let s = DateSystem::Date1900;
         // 1900-01-01 is serial 1.
-        assert_eq!(s.date_to_serial(NaiveDate::from_ymd_opt(1900, 1, 1).unwrap()), 1);
+        assert_eq!(
+            s.date_to_serial(NaiveDate::from_ymd_opt(1900, 1, 1).unwrap()),
+            1
+        );
         // 1900-03-01 is serial 61 (phantom 02-29 took serial 60).
-        assert_eq!(s.date_to_serial(NaiveDate::from_ymd_opt(1900, 3, 1).unwrap()), 61);
+        assert_eq!(
+            s.date_to_serial(NaiveDate::from_ymd_opt(1900, 3, 1).unwrap()),
+            61
+        );
         // 2008-12-31 is the classic serial 39813.
-        assert_eq!(s.date_to_serial(NaiveDate::from_ymd_opt(2008, 12, 31).unwrap()), 39813);
+        assert_eq!(
+            s.date_to_serial(NaiveDate::from_ymd_opt(2008, 12, 31).unwrap()),
+            39813
+        );
     }
 
     #[test]
@@ -142,7 +148,10 @@ mod tests {
     #[test]
     fn epoch_1904() {
         let s = DateSystem::Date1904;
-        assert_eq!(s.date_to_serial(NaiveDate::from_ymd_opt(1904, 1, 1).unwrap()), 0);
+        assert_eq!(
+            s.date_to_serial(NaiveDate::from_ymd_opt(1904, 1, 1).unwrap()),
+            0
+        );
         // Same calendar date is 1462 less in 1904 system.
         let d = NaiveDate::from_ymd_opt(2008, 12, 31).unwrap();
         assert_eq!(
@@ -153,6 +162,9 @@ mod tests {
 
     #[test]
     fn convert_between() {
-        assert_eq!(DateSystem::Date1900.convert_serial_to(1462.0, DateSystem::Date1904), 0.0);
+        assert_eq!(
+            DateSystem::Date1900.convert_serial_to(1462.0, DateSystem::Date1904),
+            0.0
+        );
     }
 }

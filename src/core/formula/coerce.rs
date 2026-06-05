@@ -154,7 +154,10 @@ mod tests {
     fn comparisons() {
         use std::cmp::Ordering::*;
         assert_eq!(compare(&Value::Number(1.0), &Value::Number(2.0)), Less);
-        assert_eq!(compare(&Value::Text("abc".into()), &Value::Text("ABC".into())), Equal);
+        assert_eq!(
+            compare(&Value::Text("abc".into()), &Value::Text("ABC".into())),
+            Equal
+        );
         // number < text < bool
         assert_eq!(compare(&Value::Number(9.0), &Value::Text("a".into())), Less);
         assert_eq!(compare(&Value::Text("z".into()), &Value::Bool(false)), Less);

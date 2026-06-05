@@ -24,8 +24,21 @@ pub struct Evaluator<'a> {
 const MAX_DEPTH: u32 = 256;
 
 impl<'a> Evaluator<'a> {
-    pub fn new(wb: &'a Workbook, registry: &'a Registry, current: CellRef, now: f64, today: f64) -> Self {
-        Evaluator { wb, registry, current, now, today, depth: 0 }
+    pub fn new(
+        wb: &'a Workbook,
+        registry: &'a Registry,
+        current: CellRef,
+        now: f64,
+        today: f64,
+    ) -> Self {
+        Evaluator {
+            wb,
+            registry,
+            current,
+            now,
+            today,
+            depth: 0,
+        }
     }
 
     /// Evaluate an expression to a value.
@@ -183,7 +196,12 @@ impl<'a> Evaluator<'a> {
                 };
                 Value::Text(a + &b)
             }
-            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+            BinaryOp::Eq
+            | BinaryOp::Ne
+            | BinaryOp::Lt
+            | BinaryOp::Le
+            | BinaryOp::Gt
+            | BinaryOp::Ge => {
                 let ord = coerce::compare(&l, &r);
                 use std::cmp::Ordering::*;
                 let res = match op {
@@ -241,7 +259,13 @@ impl<'a> Evaluator<'a> {
                 if sr > er || sc > ec {
                     Value::Error(CellError::Null)
                 } else {
-                    Value::Ref(RefRange { sheet: a.sheet, start_row: sr, start_col: sc, end_row: er, end_col: ec })
+                    Value::Ref(RefRange {
+                        sheet: a.sheet,
+                        start_row: sr,
+                        start_col: sc,
+                        end_row: er,
+                        end_col: ec,
+                    })
                 }
             }
             _ => Value::Error(CellError::Null),
@@ -462,7 +486,11 @@ impl Context for Evaluator<'_> {
     }
     fn cell(&mut self, sheet: usize, row: u32, col: u32) -> Value {
         Value::from_cell_value(
-            self.wb.sheets.get(sheet).map(|s| s.value(row, col)).unwrap_or_default(),
+            self.wb
+                .sheets
+                .get(sheet)
+                .map(|s| s.value(row, col))
+                .unwrap_or_default(),
         )
     }
     fn now_serial(&self) -> f64 {

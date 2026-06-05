@@ -10,16 +10,16 @@ use std::collections::HashMap;
 use super::context::Context;
 use super::value::Value;
 
-pub mod logical;
-pub mod math;
-pub mod text;
-pub mod stats;
-pub mod lookup;
 pub mod datetime;
-pub mod info;
-pub mod financial;
 pub mod engineering;
+pub mod financial;
+pub mod info;
+pub mod logical;
+pub mod lookup;
+pub mod math;
+pub mod stats;
 pub mod stubs;
+pub mod text;
 
 #[cfg(test)]
 pub mod testutil;
@@ -47,12 +47,27 @@ pub struct Registry {
 
 impl Registry {
     fn new() -> Self {
-        Registry { map: HashMap::new() }
+        Registry {
+            map: HashMap::new(),
+        }
     }
 
     /// Register a function. Panics on duplicate names (a programming error).
-    pub fn add(&mut self, name: &'static str, min: usize, max: usize, volatile: bool, func: FnImpl) {
-        let entry = FnEntry { name, min_args: min, max_args: max, volatile, func };
+    pub fn add(
+        &mut self,
+        name: &'static str,
+        min: usize,
+        max: usize,
+        volatile: bool,
+        func: FnImpl,
+    ) {
+        let entry = FnEntry {
+            name,
+            min_args: min,
+            max_args: max,
+            volatile,
+            func,
+        };
         if self.map.insert(name, entry).is_some() {
             panic!("duplicate function registration: {name}");
         }
@@ -147,7 +162,9 @@ pub fn collect_numbers(
                 for v in ctx.flatten(arg) {
                     match v {
                         Value::Number(n) => out.push(n),
-                        Value::Bool(b) if include_bools_in_ranges => out.push(if b { 1.0 } else { 0.0 }),
+                        Value::Bool(b) if include_bools_in_ranges => {
+                            out.push(if b { 1.0 } else { 0.0 })
+                        }
                         Value::Error(e) => return Err(e),
                         _ => {} // text / blank / bool in ranges are skipped
                     }
@@ -196,7 +213,13 @@ impl Criteria {
     pub fn parse(v: &Value) -> Criteria {
         let s = match v {
             Value::Number(n) => crate::core::value::format_number_general(*n),
-            Value::Bool(b) => if *b { "TRUE".into() } else { "FALSE".into() },
+            Value::Bool(b) => {
+                if *b {
+                    "TRUE".into()
+                } else {
+                    "FALSE".into()
+                }
+            }
             Value::Text(s) => s.clone(),
             _ => String::new(),
         };
@@ -216,7 +239,12 @@ impl Criteria {
             (CritOp::Eq, s.as_str())
         };
         let num = super::coerce::parse_number_text(rest);
-        Criteria { op, num, text: rest.to_lowercase(), raw: rest.to_string() }
+        Criteria {
+            op,
+            num,
+            text: rest.to_lowercase(),
+            raw: rest.to_string(),
+        }
     }
 
     /// Test a candidate value against the criterion.
@@ -239,7 +267,13 @@ impl Criteria {
         // Text comparison.
         let cell_text = match v {
             Value::Text(s) => s.to_lowercase(),
-            Value::Bool(b) => if *b { "true".into() } else { "false".into() },
+            Value::Bool(b) => {
+                if *b {
+                    "true".into()
+                } else {
+                    "false".into()
+                }
+            }
             Value::Empty => String::new(),
             Value::Number(n) => crate::core::value::format_number_general(*n).to_lowercase(),
             _ => return false,
@@ -323,7 +357,11 @@ mod tests {
     #[test]
     fn registry_builds_without_dupes() {
         let r = Registry::standard();
-        assert!(r.len() >= 80, "expected a substantial function library, got {}", r.len());
+        assert!(
+            r.len() >= 80,
+            "expected a substantial function library, got {}",
+            r.len()
+        );
         assert!(r.get("sum").is_some());
         assert!(r.get("SUM").is_some());
         assert!(r.get("not").is_some());

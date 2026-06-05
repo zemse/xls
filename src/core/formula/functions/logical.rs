@@ -58,14 +58,29 @@ mod tests {
         let mut c = TestCtx::new();
         assert_eq!(not(&mut c, &[Value::Bool(true)]), Value::Bool(false));
         assert_eq!(not(&mut c, &[Value::Number(0.0)]), Value::Bool(true));
-        assert_eq!(not(&mut c, &[Value::Text("x".into())]), Value::Error(CellError::Value));
+        assert_eq!(
+            not(&mut c, &[Value::Text("x".into())]),
+            Value::Error(CellError::Value)
+        );
     }
 
     #[test]
     fn xor_fn() {
         let mut c = TestCtx::new();
-        assert_eq!(xor(&mut c, &[Value::Bool(true), Value::Bool(false)]), Value::Bool(true));
-        assert_eq!(xor(&mut c, &[Value::Bool(true), Value::Bool(true)]), Value::Bool(false));
-        assert_eq!(xor(&mut c, &[Value::Number(1.0), Value::Number(1.0), Value::Number(1.0)]), Value::Bool(true));
+        assert_eq!(
+            xor(&mut c, &[Value::Bool(true), Value::Bool(false)]),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            xor(&mut c, &[Value::Bool(true), Value::Bool(true)]),
+            Value::Bool(false)
+        );
+        assert_eq!(
+            xor(
+                &mut c,
+                &[Value::Number(1.0), Value::Number(1.0), Value::Number(1.0)]
+            ),
+            Value::Bool(true)
+        );
     }
 }

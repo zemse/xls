@@ -7,7 +7,10 @@ use crate::core::error::Result;
 use crate::core::model::Workbook;
 
 mod reader;
+mod shared_strings;
+mod styles;
 mod writer;
+mod xmlutil;
 
 pub use reader::read;
 pub use writer::write;

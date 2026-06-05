@@ -7,7 +7,11 @@ use clap::{Parser, Subcommand};
 use crate::core;
 
 #[derive(Parser)]
-#[command(name = "xls", version, about = "A terminal spreadsheet for XLS/XLSX/CSV")]
+#[command(
+    name = "xls",
+    version,
+    about = "A terminal spreadsheet for XLS/XLSX/CSV"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,

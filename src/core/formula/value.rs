@@ -32,7 +32,13 @@ pub struct RefRange {
 
 impl RefRange {
     pub fn single(sheet: usize, row: u32, col: u32) -> Self {
-        RefRange { sheet, start_row: row, start_col: col, end_row: row, end_col: col }
+        RefRange {
+            sheet,
+            start_row: row,
+            start_col: col,
+            end_row: row,
+            end_col: col,
+        }
     }
     pub fn rows(&self) -> u32 {
         self.end_row - self.start_row + 1
@@ -65,14 +71,22 @@ impl Array {
     }
 
     pub fn scalar(v: Value) -> Self {
-        Array { rows: 1, cols: 1, data: vec![v] }
+        Array {
+            rows: 1,
+            cols: 1,
+            data: vec![v],
+        }
     }
 
     pub fn from_rows(rows: Vec<Vec<Value>>) -> Self {
         let nrows = rows.len();
         let ncols = rows.first().map(|r| r.len()).unwrap_or(0);
         let data = rows.into_iter().flatten().collect();
-        Array { rows: nrows, cols: ncols, data }
+        Array {
+            rows: nrows,
+            cols: ncols,
+            data,
+        }
     }
 
     pub fn get(&self, r: usize, c: usize) -> Option<&Value> {
@@ -104,7 +118,11 @@ impl Value {
             Value::Text(s) => CellValue::Text(s.clone()),
             Value::Bool(b) => CellValue::Bool(*b),
             Value::Error(e) => CellValue::Error(*e),
-            Value::Array(a) => a.data.first().map(|v| v.to_cell_value()).unwrap_or(CellValue::Empty),
+            Value::Array(a) => a
+                .data
+                .first()
+                .map(|v| v.to_cell_value())
+                .unwrap_or(CellValue::Empty),
             Value::Ref(_) => CellValue::Error(CellError::Value),
         }
     }

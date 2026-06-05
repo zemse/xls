@@ -36,7 +36,15 @@ mod integration_tests {
     fn eval_str(formula: &str) -> Value {
         let wb = Workbook::new();
         let mut eng = Engine::new();
-        eng.eval_formula(&wb, CellRef { sheet: 0, row: 0, col: 0 }, formula)
+        eng.eval_formula(
+            &wb,
+            CellRef {
+                sheet: 0,
+                row: 0,
+                col: 0,
+            },
+            formula,
+        )
     }
 
     #[test]
@@ -45,7 +53,10 @@ mod integration_tests {
         assert_eq!(eval_str("=(1+2)*3"), Value::Number(9.0));
         assert_eq!(eval_str("=2^3^2"), Value::Number(512.0)); // right-assoc
         assert_eq!(eval_str("=-2^2"), Value::Number(4.0)); // unary binds tighter
-        assert_eq!(eval_str("=10/0"), Value::Error(crate::core::error::CellError::Div0));
+        assert_eq!(
+            eval_str("=10/0"),
+            Value::Error(crate::core::error::CellError::Div0)
+        );
     }
 
     #[test]
@@ -69,9 +80,18 @@ mod integration_tests {
         let s = wb.sheet_mut(0).unwrap();
         s.set_a1("A1", Cell::Number(2.0));
         s.set_a1("A2", Cell::Number(3.0));
-        s.set_a1("A3", Cell::Formula { expr: "=SUM(A1:A2)*2".into(), cached: CellValue::Empty });
+        s.set_a1(
+            "A3",
+            Cell::Formula {
+                expr: "=SUM(A1:A2)*2".into(),
+                cached: CellValue::Empty,
+            },
+        );
         let mut eng = Engine::new();
         eng.recalc(&mut wb);
-        assert_eq!(wb.sheet_mut(0).unwrap().value(2, 0), CellValue::Number(10.0));
+        assert_eq!(
+            wb.sheet_mut(0).unwrap().value(2, 0),
+            CellValue::Number(10.0)
+        );
     }
 }

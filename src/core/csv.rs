@@ -22,7 +22,11 @@ pub struct CsvReadOptions {
 
 impl Default for CsvReadOptions {
     fn default() -> Self {
-        CsvReadOptions { delimiter: None, infer_types: true, sheet_name: "Sheet1".to_string() }
+        CsvReadOptions {
+            delimiter: None,
+            infer_types: true,
+            sheet_name: "Sheet1".to_string(),
+        }
     }
 }
 
@@ -36,7 +40,10 @@ pub struct CsvWriteOptions {
 
 impl Default for CsvWriteOptions {
     fn default() -> Self {
-        CsvWriteOptions { delimiter: b',', crlf: false }
+        CsvWriteOptions {
+            delimiter: b',',
+            crlf: false,
+        }
     }
 }
 
@@ -81,7 +88,11 @@ pub fn decode_bytes(bytes: &[u8]) -> String {
         }
     }
     // UTF-8 BOM.
-    let body = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) { &bytes[3..] } else { bytes };
+    let body = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        bytes
+    };
     match std::str::from_utf8(body) {
         Ok(s) => s.to_string(),
         Err(_) => {
@@ -172,7 +183,12 @@ fn looks_numeric(s: &str) -> bool {
 }
 
 /// Write a sheet of a workbook to CSV.
-pub fn write_csv<W: Write>(wb: &Workbook, sheet_idx: usize, writer: W, opts: &CsvWriteOptions) -> Result<()> {
+pub fn write_csv<W: Write>(
+    wb: &Workbook,
+    sheet_idx: usize,
+    writer: W,
+    opts: &CsvWriteOptions,
+) -> Result<()> {
     let sheet = wb
         .sheets
         .get(sheet_idx)

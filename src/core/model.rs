@@ -21,7 +21,10 @@ pub enum Cell {
     Bool(bool),
     Error(CellError),
     /// A formula cell: the source expression plus its last cached value.
-    Formula { expr: String, cached: CellValue },
+    Formula {
+        expr: String,
+        cached: CellValue,
+    },
 }
 
 impl Cell {
@@ -74,7 +77,11 @@ pub struct ColInfo {
 
 impl Default for ColInfo {
     fn default() -> Self {
-        ColInfo { width: None, hidden: false, style: None }
+        ColInfo {
+            width: None,
+            hidden: false,
+            style: None,
+        }
     }
 }
 
@@ -185,7 +192,9 @@ impl Sheet {
     }
 
     pub fn value(&self, row: u32, col: u32) -> CellValue {
-        self.get(row, col).map(Cell::value).unwrap_or(CellValue::Empty)
+        self.get(row, col)
+            .map(Cell::value)
+            .unwrap_or(CellValue::Empty)
     }
 
     /// The used range as `(max_row, max_col)` exclusive bounds (0,0 if empty).
@@ -282,11 +291,15 @@ impl Workbook {
     }
 
     pub fn sheet_by_name(&self, name: &str) -> Option<&Sheet> {
-        self.sheets.iter().find(|s| s.name.eq_ignore_ascii_case(name))
+        self.sheets
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(name))
     }
 
     pub fn sheet_index(&self, name: &str) -> Option<usize> {
-        self.sheets.iter().position(|s| s.name.eq_ignore_ascii_case(name))
+        self.sheets
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(name))
     }
 
     pub fn sheet_mut(&mut self, idx: usize) -> Option<&mut Sheet> {
@@ -319,8 +332,8 @@ impl Workbook {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::styles::CellStyle;
+    use super::*;
 
     #[test]
     fn basic_workbook() {

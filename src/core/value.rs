@@ -38,7 +38,13 @@ impl CellValue {
             CellValue::Empty => String::new(),
             CellValue::Number(n) => format_number_general(*n),
             CellValue::Text(s) => s.clone(),
-            CellValue::Bool(b) => if *b { "TRUE".into() } else { "FALSE".into() },
+            CellValue::Bool(b) => {
+                if *b {
+                    "TRUE".into()
+                } else {
+                    "FALSE".into()
+                }
+            }
             CellValue::Error(e) => e.as_str().to_string(),
         }
     }
@@ -57,7 +63,13 @@ pub fn format_number_general(n: f64) -> String {
         return "0".to_string();
     }
     if !n.is_finite() {
-        return if n.is_nan() { "NaN".into() } else if n > 0.0 { "Inf".into() } else { "-Inf".into() };
+        return if n.is_nan() {
+            "NaN".into()
+        } else if n > 0.0 {
+            "Inf".into()
+        } else {
+            "-Inf".into()
+        };
     }
     if n.fract() == 0.0 && n.abs() < 1e15 {
         return format!("{}", n as i64);

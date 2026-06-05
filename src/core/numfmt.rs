@@ -147,7 +147,8 @@ fn format_datetime(value: f64, code: &str, system: DateSystem) -> String {
     let Some(dt) = system.serial_to_datetime(value) else {
         return super::value::format_number_general(value);
     };
-    let has_ampm = code.to_ascii_lowercase().contains("am/pm") || code.to_ascii_lowercase().contains("a/p");
+    let has_ampm =
+        code.to_ascii_lowercase().contains("am/pm") || code.to_ascii_lowercase().contains("a/p");
     let mut out = String::new();
     let bytes = code.as_bytes();
     let lower = code.to_ascii_lowercase();
@@ -390,10 +391,33 @@ fn group_thousands(s: &str) -> String {
     }
 }
 
-const MONTHS_ABBR: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTHS_FULL: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTHS_ABBR: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+const MONTHS_FULL: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
 const WEEKDAYS_ABBR: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const WEEKDAYS_FULL: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const WEEKDAYS_FULL: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 
 #[cfg(test)]
 mod tests {
@@ -436,6 +460,9 @@ mod tests {
     #[test]
     fn sections() {
         // negative numbers use the 2nd section
-        assert_eq!(format_value(-5.0, "0.0;(0.0)", DateSystem::Date1900), "(5.0)");
+        assert_eq!(
+            format_value(-5.0, "0.0;(0.0)", DateSystem::Date1900),
+            "(5.0)"
+        );
     }
 }

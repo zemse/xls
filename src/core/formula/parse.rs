@@ -2,7 +2,7 @@
 //! (with or without a leading `=`).
 
 use super::ast::{BinaryOp, Expr, Reference, SheetSpec, UnaryOp};
-use crate::core::addr::{col_letters_to_index, CellAddress};
+use crate::core::addr::{CellAddress, col_letters_to_index};
 use crate::core::error::CellError;
 
 /// Maximum row/column indices for full-column / full-row references (XLSX grid).
@@ -17,7 +17,10 @@ enum Tok {
     /// Unqualified identifier: function name, defined name, boolean, or cell ref.
     Ident(String),
     /// Sheet-qualified reference: `Sheet1!A1`, `'My Sheet'!B2`, `S1:S3!A1`.
-    QRef { sheet: SheetSpec, body: String },
+    QRef {
+        sheet: SheetSpec,
+        body: String,
+    },
     LParen,
     RParen,
     LBrace,
@@ -188,7 +191,9 @@ fn lex(input: &str) -> Result<Vec<Spanned>, String> {
                 i += consumed;
                 lex_after_sheet(&chars, &mut i, SheetSpec::Name(sheet_name))?
             }
-            c if c.is_ascii_digit() || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit())) => {
+            c if c.is_ascii_digit()
+                || (c == '.' && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit())) =>
+            {
                 let (n, len) = read_number(&chars, i);
                 i += len;
                 Tok::Num(n)
@@ -204,7 +209,10 @@ fn lex(input: &str) -> Result<Vec<Spanned>, String> {
                 if chars.get(i) == Some(&'!') {
                     i += 1; // consume !
                     let body = read_ref_body(&chars, &mut i);
-                    Tok::QRef { sheet: SheetSpec::Name(word), body }
+                    Tok::QRef {
+                        sheet: SheetSpec::Name(word),
+                        body,
+                    }
                 } else if chars.get(i) == Some(&':') && is_3d_span(&chars, i) {
                     i += 1; // consume :
                     let start2 = i;
@@ -214,14 +222,20 @@ fn lex(input: &str) -> Result<Vec<Spanned>, String> {
                     let word2: String = chars[start2..i].iter().collect();
                     i += 1; // consume !
                     let body = read_ref_body(&chars, &mut i);
-                    Tok::QRef { sheet: SheetSpec::Span(word, word2), body }
+                    Tok::QRef {
+                        sheet: SheetSpec::Span(word, word2),
+                        body,
+                    }
                 } else {
                     Tok::Ident(word)
                 }
             }
             other => return Err(format!("unexpected character '{other}'")),
         };
-        out.push(Spanned { tok, ws_before: start_ws });
+        out.push(Spanned {
+            tok,
+            ws_before: start_ws,
+        });
     }
     Ok(out)
 }
@@ -241,7 +255,10 @@ fn lex_after_sheet(chars: &[char], i: &mut usize, sheet: SheetSpec) -> Result<To
         }
         *i += 1;
         let body = read_ref_body(chars, i);
-        return Ok(Tok::QRef { sheet: SheetSpec::Span(first, name2), body });
+        return Ok(Tok::QRef {
+            sheet: SheetSpec::Span(first, name2),
+            body,
+        });
     }
     if chars.get(*i) != Some(&'!') {
         return Err("expected '!' after quoted sheet name".into());
@@ -340,7 +357,10 @@ fn parse_error_literal(s: &str) -> Result<(CellError, usize), String> {
             return Ok((*err, lit.len()));
         }
     }
-    Err(format!("unknown error literal at '{}'", &s[..s.len().min(8)]))
+    Err(format!(
+        "unknown error literal at '{}'",
+        &s[..s.len().min(8)]
+    ))
 }
 
 struct Parser {
@@ -353,7 +373,10 @@ impl Parser {
         self.toks.get(self.pos).map(|s| &s.tok)
     }
     fn peek_ws(&self) -> bool {
-        self.toks.get(self.pos).map(|s| s.ws_before).unwrap_or(false)
+        self.toks
+            .get(self.pos)
+            .map(|s| s.ws_before)
+            .unwrap_or(false)
     }
     fn next(&mut self) -> Option<Tok> {
         let t = self.toks.get(self.pos).map(|s| s.tok.clone());
@@ -364,7 +387,9 @@ impl Parser {
     fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, String> {
         let mut lhs = self.parse_prefix()?;
         loop {
-            let Some(op) = self.peek_binary_op() else { break };
+            let Some(op) = self.peek_binary_op() else {
+                break;
+            };
             let bp = op.precedence();
             if bp < min_bp {
                 break;
@@ -417,17 +442,26 @@ impl Parser {
             Some(Tok::Minus) => {
                 self.pos += 1;
                 let e = self.parse_expr(6)?; // unary binds tighter than ^? Excel: -2^2 = 4
-                Ok(Expr::Unary { op: UnaryOp::Neg, expr: Box::new(e) })
+                Ok(Expr::Unary {
+                    op: UnaryOp::Neg,
+                    expr: Box::new(e),
+                })
             }
             Some(Tok::Plus) => {
                 self.pos += 1;
                 let e = self.parse_expr(6)?;
-                Ok(Expr::Unary { op: UnaryOp::Plus, expr: Box::new(e) })
+                Ok(Expr::Unary {
+                    op: UnaryOp::Plus,
+                    expr: Box::new(e),
+                })
             }
             Some(Tok::At) => {
                 self.pos += 1;
                 let e = self.parse_prefix()?;
-                Ok(Expr::Func { name: "_AT_".to_string(), args: vec![e] })
+                Ok(Expr::Func {
+                    name: "_AT_".to_string(),
+                    args: vec![e],
+                })
             }
             _ => self.parse_postfix(),
         }
@@ -437,7 +471,10 @@ impl Parser {
         let mut e = self.parse_primary()?;
         while let Some(Tok::Percent) = self.peek() {
             self.pos += 1;
-            e = Expr::Unary { op: UnaryOp::Percent, expr: Box::new(e) };
+            e = Expr::Unary {
+                op: UnaryOp::Percent,
+                expr: Box::new(e),
+            };
         }
         Ok(e)
     }
@@ -454,7 +491,11 @@ impl Parser {
                 while matches!(self.peek(), Some(Tok::Comma)) {
                     self.pos += 1;
                     let next = self.parse_expr(0)?;
-                    e = Expr::Binary { op: BinaryOp::Union, lhs: Box::new(e), rhs: Box::new(next) };
+                    e = Expr::Binary {
+                        op: BinaryOp::Union,
+                        lhs: Box::new(e),
+                        rhs: Box::new(next),
+                    };
                 }
                 match self.next() {
                     Some(Tok::RParen) => Ok(e),
@@ -504,7 +545,10 @@ impl Parser {
         if matches!(self.peek(), Some(Tok::LParen)) {
             self.pos += 1;
             let args = self.parse_args()?;
-            return Ok(Expr::Func { name: word.to_ascii_uppercase(), args });
+            return Ok(Expr::Func {
+                name: word.to_ascii_uppercase(),
+                args,
+            });
         }
         // Boolean literal?
         if word.eq_ignore_ascii_case("TRUE") {
@@ -595,8 +639,18 @@ impl RefAtom {
     fn to_address_start(self) -> CellAddress {
         match self {
             RefAtom::Cell(a) => a,
-            RefAtom::Col(c, abs) => CellAddress { row: 0, col: c, abs_row: false, abs_col: abs },
-            RefAtom::Row(r, abs) => CellAddress { row: r, col: 0, abs_row: abs, abs_col: false },
+            RefAtom::Col(c, abs) => CellAddress {
+                row: 0,
+                col: c,
+                abs_row: false,
+                abs_col: abs,
+            },
+            RefAtom::Row(r, abs) => CellAddress {
+                row: r,
+                col: 0,
+                abs_row: abs,
+                abs_col: false,
+            },
         }
     }
 }
@@ -670,12 +724,22 @@ fn full_span(atom: RefAtom) -> (CellAddress, CellAddress) {
 fn starts_operand(tok: &Tok) -> bool {
     matches!(
         tok,
-        Tok::Num(_) | Tok::Str(_) | Tok::ErrLit(_) | Tok::Ident(_) | Tok::QRef { .. } | Tok::LParen | Tok::LBrace
+        Tok::Num(_)
+            | Tok::Str(_)
+            | Tok::ErrLit(_)
+            | Tok::Ident(_)
+            | Tok::QRef { .. }
+            | Tok::LParen
+            | Tok::LBrace
     )
 }
 
 fn combine(op: BinaryOp, lhs: Expr, rhs: Expr) -> Expr {
-    Expr::Binary { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }
+    Expr::Binary {
+        op,
+        lhs: Box::new(lhs),
+        rhs: Box::new(rhs),
+    }
 }
 
 /// Parse a formula string (leading `=` optional) into an [`Expr`].
@@ -712,7 +776,13 @@ mod tests {
     #[test]
     fn literals() {
         assert_eq!(p("=42"), Expr::Number(42.0));
-        assert_eq!(p("=-3.5"), Expr::Unary { op: UnaryOp::Neg, expr: Box::new(Expr::Number(3.5)) });
+        assert_eq!(
+            p("=-3.5"),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: Box::new(Expr::Number(3.5))
+            }
+        );
         assert_eq!(p(r#"="hi""#), Expr::Text("hi".into()));
         assert_eq!(p("=TRUE"), Expr::Bool(true));
         assert_eq!(p("=#REF!"), Expr::Error(CellError::Ref));
@@ -722,8 +792,19 @@ mod tests {
     fn precedence() {
         // 1+2*3 → 1 + (2*3)
         let e = p("=1+2*3");
-        if let Expr::Binary { op: BinaryOp::Add, rhs, .. } = e {
-            assert!(matches!(*rhs, Expr::Binary { op: BinaryOp::Mul, .. }));
+        if let Expr::Binary {
+            op: BinaryOp::Add,
+            rhs,
+            ..
+        } = e
+        {
+            assert!(matches!(
+                *rhs,
+                Expr::Binary {
+                    op: BinaryOp::Mul,
+                    ..
+                }
+            ));
         } else {
             panic!("bad tree");
         }
