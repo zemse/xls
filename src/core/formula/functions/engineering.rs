@@ -511,7 +511,7 @@ fn unit_to_si(unit: &str) -> Option<f64> {
         "stone" => return Some(6.350_293_18),
         "cwt" => return Some(45.359_237), // short hundredweight
         "uk_cwt" | "lcwt" => return Some(50.802_345_44),
-        "uk_ton" | "LTON" => return Some(1016.046_908_8),
+        "uk_ton" | "LTON" => return Some(1_016.046_908_8),
         "grain" => return Some(6.479_891e-5),
         "slug" => return Some(14.593_903),
         "u" => return Some(1.660_538_782e-27), // atomic mass
@@ -532,7 +532,7 @@ fn unit_to_si(unit: &str) -> Option<f64> {
         "ell" => return Some(1.143),
         "ly" => return Some(9.460_730_473e15),
         "parsec" | "pc" => return Some(3.085_677_581_3e16),
-        "survey_mi" => return Some(1609.347_219),
+        "survey_mi" => return Some(1_609.347_219),
         _ => {}
     }
     // Time (base: s)
@@ -573,7 +573,7 @@ fn unit_to_si(unit: &str) -> Option<f64> {
         "HPh" | "hh" => return Some(2_684_519.537_696_173),
         "Wh" | "wh" => return Some(3600.0),
         "flb" => return Some(1.355_817_948_331_4),
-        "BTU" | "btu" => return Some(1055.055_852_62),
+        "BTU" | "btu" => return Some(1_055.055_852_62),
         _ => {}
     }
     // Power (base: W)
@@ -811,7 +811,7 @@ impl Complex {
         Complex { re, im }
     }
 
-    fn to_text(&self, suffix: char) -> String {
+    fn to_text(self, suffix: char) -> String {
         let re = self.re;
         let im = self.im;
         if im == 0.0 {

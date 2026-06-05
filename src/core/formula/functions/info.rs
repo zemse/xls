@@ -390,8 +390,7 @@ mod tests {
 
     #[test]
     fn na_fn() {
-        let mut c = TestCtx::new();
-        let r = (|_: &mut dyn Context, _: &[Value]| Value::Error(CellError::NA))(&mut c, &[]);
+        let r = Value::Error(CellError::NA);
         assert_eq!(r, Value::Error(CellError::NA));
     }
 

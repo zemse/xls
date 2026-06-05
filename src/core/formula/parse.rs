@@ -386,10 +386,7 @@ impl Parser {
 
     fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, String> {
         let mut lhs = self.parse_prefix()?;
-        loop {
-            let Some(op) = self.peek_binary_op() else {
-                break;
-            };
+        while let Some(op) = self.peek_binary_op() {
             let bp = op.precedence();
             if bp < min_bp {
                 break;

@@ -856,7 +856,10 @@ fn dollar(_: &mut dyn Context, args: &[Value]) -> Value {
     let formatted = format_fixed(n, decimals, false);
     // Wrap negative numbers: Excel does -$1,234.56 (dollar sign before minus)
     if formatted.starts_with('-') {
-        Value::Text(format!("-${}", &formatted[1..]))
+        Value::Text(format!(
+            "-${}",
+            formatted.strip_prefix('-').unwrap_or(&formatted)
+        ))
     } else {
         Value::Text(format!("${}", formatted))
     }

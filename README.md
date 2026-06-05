@@ -1,0 +1,159 @@
+# xls
+
+**A spreadsheet for your terminal.** `xls` reads and writes Excel `.xls`
+(BIFF8), `.xlsx` (OOXML) and `.csv` files, evaluates Excel formulas with a
+built-in engine covering 450+ worksheet functions, and ships both a scriptable
+CLI and an interactive, mouse-aware TUI — all in a single Rust crate with no
+external runtime.
+
+```
+┌ Data ───────────────────────────────────────────────┐
+│     A          B          C          D               │
+│ 1  Region    Units      Price      Total             │
+│ 2  North       120      12.50    =B2*C2  → 1500.00   │
+│ 3  South        90      12.50    =B3*C3  → 1125.00   │
+│ 4  ────────────────────────────────────────          │
+│ 5  Total    =SUM(B2:B3)        =SUM(D2:D3) → 2625.00 │
+└──────────────────────────────────────────────────────┘
+ NORMAL  D5  =SUM(D2:D3)  number                    *modified
+```
+
+> Status: pre-release (`0.1`). The core (data model, formula engine, file I/O)
+> is well-tested; dynamic arrays and `LAMBDA` are intentionally post-v1.
+
+## Why
+
+- **It writes `.xls`.** No other pure-Rust crate writes the legacy BIFF8 binary
+  format. `xls` owns the format end-to-end (read *and* write).
+- **Real formulas.** A from-scratch engine — lexer, Pratt parser, dependency
+  graph, topological recalculation, circular-reference detection — not a
+  thin wrapper.
+- **Round-trip fidelity.** Styles, number formats, merged cells and frozen panes
+  are preserved; unrecognized parts (charts, drawings, pivots, VBA) are kept
+  verbatim so saving never destroys data.
+- **One crate, one binary.** `core` / `cli` / `tui` are internal modules behind
+  Cargo features, so `cargo install xls` ships exactly one artifact and the
+  library build never pulls UI dependencies.
+
+## Install
+
+```sh
+# from crates.io (once published)
+cargo install xls
+
+# from source
+git clone https://github.com/zemse/xls-rs && cd xls-rs
+cargo install --path .
+```
+
+## CLI
+
+```sh
+xls info report.xlsx                 # format, sheets, dimensions, date system
+xls get report.xlsx Sheet1!B2        # print a cell's displayed value
+xls set report.xlsx A1 '=SUM(B:B)'   # set a cell (formula/number/text), recalc, save
+xls eval data.csv '=AVERAGE(A1:A10)' # evaluate a formula against a file
+xls export old.xls --format xlsx     # convert between formats
+xls import data.csv --into book.xlsx # add a CSV as a sheet
+xls diff before.xlsx after.xlsx      # cell-by-cell diff (exit 1 on differences)
+xls open book.xlsx                    # launch the interactive TUI
+
+cat data.csv | xls eval - '=SUM(A:A)' # read CSV from stdin with `-`
+```
+
+Run `xls --help` for the full reference and `xls <cmd> --help` per subcommand.
+
+## TUI
+
+`xls open <file>` (or just `xls <file>`) launches a modal, vim-flavored editor:
+
+- **Navigate** — arrows, `Tab`/`Enter`, `Ctrl+Arrow` (jump to data edge),
+  `Home`/`End`, `Ctrl+Home`/`Ctrl+End`, `PgUp`/`PgDn`.
+- **Select** — `Shift+Arrow` for ranges; mouse click & drag.
+- **Edit** — type or `F2` to edit, `Esc` cancels, `Enter`/`Tab` commits and
+  recalculates. Formula bar with live address.
+- **Mouse** — click to select, drag to extend, wheel to scroll, click sheet tabs.
+- **Clipboard** — `Ctrl+C`/`X`/`V` (internal ranges + system clipboard).
+- **Undo/redo** — `Ctrl+Z` / `Ctrl+Y`.
+- **Dialogs** — `Ctrl+G`/`F5` go-to, `Ctrl+F` find, `:` command palette,
+  `Ctrl+S` save.
+
+Virtual scrolling renders only visible cells, with frozen rows/columns and
+number-format-aware display.
+
+## Library
+
+`default-features = false` gives a UI-free library exposing just `core`:
+
+```toml
+[dependencies]
+xls = { version = "0.1", default-features = false }
+```
+
+```rust
+use xls::core::{Workbook, Cell};
+use xls::core::formula::Engine;
+
+let mut wb = Workbook::new();
+let s = wb.sheet_mut(0).unwrap();
+s.set_a1("A1", Cell::Number(2.0));
+s.set_a1("A2", Cell::Number(3.0));
+s.set_a1("A3", Cell::Formula { expr: "=A1+A2".into(), cached: Default::default() });
+
+Engine::new().recalc(&mut wb);
+assert_eq!(wb.display_cell(0, 2, 0), "5");
+
+xls::core::save_path(&wb, std::path::Path::new("out.xlsx")).unwrap();
+```
+
+## Formula coverage
+
+All of Excel's standard worksheet functions are implemented one-by-one, grouped
+by Microsoft category, each with known-answer tests — see
+[FUNCTIONS.md](FUNCTIONS.md) for the full checklist (465 / 522 functions).
+
+| Category | Examples |
+|----------|----------|
+| Logical | `IF` `IFS` `SWITCH` `AND` `OR` `XOR` `IFERROR` |
+| Math & Trig | `SUM` `SUMIFS` `SUMPRODUCT` `ROUND` `MOD` trig, `MDETERM` `MMULT` `SUBTOTAL` `AGGREGATE` |
+| Statistical | `AVERAGEIFS` `MEDIAN` `STDEV.S` `PERCENTILE.INC` `RANK.EQ` `NORM.DIST` `CHISQ.TEST` `FREQUENCY` |
+| Text | `LEFT` `MID` `SUBSTITUTE` `TEXT` `TEXTJOIN` `TEXTBEFORE` `REGEXEXTRACT` |
+| Lookup & Reference | `VLOOKUP` `XLOOKUP` `INDEX` `MATCH` `OFFSET` `INDIRECT` `XMATCH` |
+| Date & Time | `DATE` `EDATE` `EOMONTH` `NETWORKDAYS` `YEARFRAC` `WEEKNUM` |
+| Financial | `PMT` `NPV` `IRR` `XIRR` `PRICE` `YIELD` `DURATION` `MIRR` |
+| Engineering | base conversions, `BITAND`, `CONVERT`, `ERF`, complex `IM*` |
+| Information | `ISNUMBER` `ISERROR` `N` `TYPE` `CELL` `SHEET` |
+| Database | `DSUM` `DAVERAGE` `DGET` `DCOUNT` … |
+
+**Deferred to post-v1:** dynamic-array functions (`FILTER`, `SORT`, `UNIQUE`,
+`SEQUENCE`, spill behavior) and the `LAMBDA` family. **Stubbed** (documented
+`#N/A`): functions needing external data, a host app, or a cube/OLAP connection
+(`WEBSERVICE`, `STOCKHISTORY`, `CUBE*`, `RTD`, …).
+
+## Format support
+
+| Format | Read | Write | Notes |
+|--------|:----:|:-----:|-------|
+| XLSX (OOXML) | ✅ | ✅ | styles, shared strings, formulas, merges, frozen panes; opaque parts preserved |
+| XLS (BIFF8) | ✅ | ✅ | the only pure-Rust BIFF8 **writer**; formulas stored as cached values |
+| CSV / TSV | ✅ | ✅ | delimiter auto-detection, BOM handling, `encoding_rs` transcoding, type inference |
+
+Password-protected files are detected and reported (decryption is out of scope).
+
+## Building & testing
+
+```sh
+cargo test                          # full suite (CLI + TUI features)
+cargo test --no-default-features    # core only — fast, no UI deps
+cargo clippy --all-targets --all-features -- -D warnings
+cargo bench                         # recalc + xlsx round-trip timings
+cargo run --example gen_fixtures    # regenerate the binary test fixtures
+```
+
+The data model uses sparse storage (`BTreeMap` keyed by cell position), so a
+sheet with a handful of cells in a million-row grid costs only those cells.
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at
+your option.

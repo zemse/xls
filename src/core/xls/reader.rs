@@ -651,8 +651,10 @@ mod tests {
         let mut wb = Workbook::empty();
         // Custom number format (id >= 164).
         let custom = {
-            let mut st = CellStyle::default();
-            st.number_format = "0.000\" units\"".into();
+            let st = CellStyle {
+                number_format: "0.000\" units\"".into(),
+                ..Default::default()
+            };
             wb.styles.intern(st)
         };
 
@@ -709,8 +711,10 @@ mod tests {
             wb.date_system = ds;
             let mut sheet = Sheet::new("S");
             let style = {
-                let mut st = CellStyle::default();
-                st.number_format = "yyyy-mm-dd".into();
+                let st = CellStyle {
+                    number_format: "yyyy-mm-dd".into(),
+                    ..Default::default()
+                };
                 wb.styles.intern(st)
             };
             sheet.set(0, 0, Cell::Number(44000.0));

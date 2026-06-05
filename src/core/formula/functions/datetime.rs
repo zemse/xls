@@ -1034,9 +1034,18 @@ mod tests {
         let mut c = ctx();
         // 2008-12-31 = serial 39813
         let s = Value::Number(39813.0);
-        assert_eq!(year_fn(&mut c, &[s.clone()]), Value::Number(2008.0));
-        assert_eq!(month_fn(&mut c, &[s.clone()]), Value::Number(12.0));
-        assert_eq!(day_fn(&mut c, &[s.clone()]), Value::Number(31.0));
+        assert_eq!(
+            year_fn(&mut c, std::slice::from_ref(&s)),
+            Value::Number(2008.0)
+        );
+        assert_eq!(
+            month_fn(&mut c, std::slice::from_ref(&s)),
+            Value::Number(12.0)
+        );
+        assert_eq!(
+            day_fn(&mut c, std::slice::from_ref(&s)),
+            Value::Number(31.0)
+        );
     }
 
     #[test]
@@ -1044,9 +1053,18 @@ mod tests {
         let mut c = ctx();
         // 0.5 = 12:00:00
         let s = Value::Number(0.5);
-        assert_eq!(hour_fn(&mut c, &[s.clone()]), Value::Number(12.0));
-        assert_eq!(minute_fn(&mut c, &[s.clone()]), Value::Number(0.0));
-        assert_eq!(second_fn(&mut c, &[s.clone()]), Value::Number(0.0));
+        assert_eq!(
+            hour_fn(&mut c, std::slice::from_ref(&s)),
+            Value::Number(12.0)
+        );
+        assert_eq!(
+            minute_fn(&mut c, std::slice::from_ref(&s)),
+            Value::Number(0.0)
+        );
+        assert_eq!(
+            second_fn(&mut c, std::slice::from_ref(&s)),
+            Value::Number(0.0)
+        );
     }
 
     #[test]

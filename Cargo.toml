@@ -47,6 +47,11 @@ name = "xls"
 path = "src/main.rs"
 required-features = ["cli"]
 
+[[bench]]
+name = "recalc"
+path = "benches/recalc.rs"
+harness = false
+
 [lib]
 name = "xls"
 path = "src/lib.rs"

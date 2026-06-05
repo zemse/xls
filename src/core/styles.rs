@@ -211,8 +211,10 @@ mod tests {
 
     #[test]
     fn date_detection() {
-        let mut s = CellStyle::default();
-        s.number_format = "yyyy-mm-dd".into();
+        let mut s = CellStyle {
+            number_format: "yyyy-mm-dd".into(),
+            ..Default::default()
+        };
         assert!(s.is_date());
         s.number_format = "0.00".into();
         s.number_format_id = Some(2);

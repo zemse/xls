@@ -484,18 +484,12 @@ fn ppmt(_: &mut dyn Context, args: &[Value]) -> Value {
     let payment = pmt_core(rate, nper, pv, fv, typ);
 
     // interest for this period
-    let interest = if rate == 0.0 {
-        0.0
-    } else if typ == 1.0 && per_i == 1 {
+    let interest = if rate == 0.0 || (typ == 1.0 && per_i == 1) {
         0.0
     } else {
         let p = (per_i - 1) as f64;
-        let bal = if rate == 0.0 {
-            pv + payment * p
-        } else {
-            let rn = (1.0 + rate).powf(p);
-            pv * rn + payment * (1.0 + rate * typ) * (rn - 1.0) / rate
-        };
+        let rn = (1.0 + rate).powf(p);
+        let bal = pv * rn + payment * (1.0 + rate * typ) * (rn - 1.0) / rate;
         bal * rate
     };
     num(payment - interest)

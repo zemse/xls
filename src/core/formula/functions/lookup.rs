@@ -205,36 +205,34 @@ fn lookup(ctx: &mut dyn Context, args: &[Value]) -> Value {
     // Array form: if lookup_vec has more rows than cols, search first col → return last col;
     // else search first row → return last row.
     let (search_items, result_idx_fn): (Vec<Value>, Box<dyn Fn(usize) -> Value>) =
-        if result_vec.is_none() {
-            // array form
-            if lookup_vec.rows >= lookup_vec.cols {
-                let items: Vec<Value> = (0..lookup_vec.rows)
-                    .map(|r| lookup_vec.get(r, 0).cloned().unwrap_or(Value::Empty))
-                    .collect();
-                let last_col = lookup_vec.cols.saturating_sub(1);
-                let lv = lookup_vec.clone();
-                (
-                    items,
-                    Box::new(move |r| lv.get(r, last_col).cloned().unwrap_or(Value::Empty)),
-                )
-            } else {
-                let items: Vec<Value> = (0..lookup_vec.cols)
-                    .map(|c| lookup_vec.get(0, c).cloned().unwrap_or(Value::Empty))
-                    .collect();
-                let last_row = lookup_vec.rows.saturating_sub(1);
-                let lv = lookup_vec.clone();
-                (
-                    items,
-                    Box::new(move |c| lv.get(last_row, c).cloned().unwrap_or(Value::Empty)),
-                )
-            }
-        } else {
+        if let Some(rv) = result_vec {
             // vector form
-            let rv = result_vec.unwrap();
             let items: Vec<Value> = lookup_vec.data.clone();
             (
                 items,
                 Box::new(move |i| rv.data.get(i).cloned().unwrap_or(Value::Empty)),
+            )
+        } else if lookup_vec.rows >= lookup_vec.cols {
+            // array form: search first col → return last col
+            let items: Vec<Value> = (0..lookup_vec.rows)
+                .map(|r| lookup_vec.get(r, 0).cloned().unwrap_or(Value::Empty))
+                .collect();
+            let last_col = lookup_vec.cols.saturating_sub(1);
+            let lv = lookup_vec.clone();
+            (
+                items,
+                Box::new(move |r| lv.get(r, last_col).cloned().unwrap_or(Value::Empty)),
+            )
+        } else {
+            // array form: search first row → return last row
+            let items: Vec<Value> = (0..lookup_vec.cols)
+                .map(|c| lookup_vec.get(0, c).cloned().unwrap_or(Value::Empty))
+                .collect();
+            let last_row = lookup_vec.rows.saturating_sub(1);
+            let lv = lookup_vec.clone();
+            (
+                items,
+                Box::new(move |c| lv.get(last_row, c).cloned().unwrap_or(Value::Empty)),
             )
         };
 

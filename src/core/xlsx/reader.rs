@@ -724,14 +724,18 @@ mod tests {
             wb.styles.intern(st)
         };
         let date_idx = {
-            let mut st = CellStyle::default();
-            st.number_format = "yyyy-mm-dd".into();
+            let st = CellStyle {
+                number_format: "yyyy-mm-dd".into(),
+                ..Default::default()
+            };
             wb.styles.intern(st)
         };
         let pct_idx = {
-            let mut st = CellStyle::default();
-            st.number_format = "0.00%".into();
-            st.number_format_id = Some(10);
+            let st = CellStyle {
+                number_format: "0.00%".into(),
+                number_format_id: Some(10),
+                ..Default::default()
+            };
             wb.styles.intern(st)
         };
 

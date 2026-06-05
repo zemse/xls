@@ -580,11 +580,11 @@ fn write_fill(s: &mut String, f: &Fill) {
         FillPattern::Gray125 => "gray125",
         FillPattern::Other(_) => "none",
     };
-    if matches!(f.pattern, FillPattern::Solid) && f.fg.0.is_some() {
+    if let (true, Some(fg)) = (matches!(f.pattern, FillPattern::Solid), f.fg.0) {
         let _ = write!(
             s,
             r#"<fill><patternFill patternType="solid"><fgColor rgb="{:08X}"/></patternFill></fill>"#,
-            f.fg.0.unwrap()
+            fg
         );
     } else {
         let _ = write!(s, r#"<fill><patternFill patternType="{}"/></fill>"#, pt);

@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  test:
+    name: test & lint
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (all targets, all features)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: Build (default features)
+        run: cargo build --verbose
+
+      - name: Build (library only, no default features)
+        run: cargo build --no-default-features --verbose
+
+      - name: Build (all features)
+        run: cargo build --all-features --verbose
+
+      - name: Test (default features)
+        run: cargo test --verbose
+
+      - name: Test (core only, no default features)
+        run: cargo test --no-default-features --lib --verbose
+
+  feature-combos:
+    name: feature combinations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Verify each feature in isolation compiles (core never pulls UI deps).
+      - run: cargo build --no-default-features
+      - run: cargo build --no-default-features --features cli
+      - run: cargo build --no-default-features --features tui
+      - run: cargo build --no-default-features --features "cli tui"

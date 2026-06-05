@@ -346,8 +346,10 @@ mod tests {
     fn display_with_format() {
         let mut wb = Workbook::new();
         let style_idx = {
-            let mut st = CellStyle::default();
-            st.number_format = "0.00".into();
+            let st = CellStyle {
+                number_format: "0.00".into(),
+                ..Default::default()
+            };
             wb.styles.intern(st)
         };
         let s = wb.sheet_mut(0).unwrap();

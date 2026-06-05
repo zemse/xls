@@ -5,8 +5,8 @@
 //!   - database : rectangular range; first row is headers.
 //!   - field    : 1-based column index OR text matching a header (case-insensitive).
 //!   - criteria : rectangular range; first row is headers, subsequent rows are
-//!                conditions.  A record matches if it satisfies ALL conditions in
-//!                at least ONE criteria row.
+//!     conditions.  A record matches if it satisfies ALL conditions in
+//!     at least ONE criteria row.
 
 use super::{Criteria, Registry};
 use crate::core::error::CellError;
@@ -151,9 +151,8 @@ fn dsum(ctx: &mut dyn Context, args: &[Value]) -> Value {
         Ok(vals) => {
             let mut total = 0.0;
             for v in &vals {
-                match to_number(v) {
-                    Ok(n) => total += n,
-                    Err(_) => {} // non-numeric silently ignored
+                if let Ok(n) = to_number(v) {
+                    total += n; // non-numeric silently ignored
                 }
             }
             Value::Number(total)

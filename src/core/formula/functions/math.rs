@@ -1176,7 +1176,7 @@ fn subtotal(ctx: &mut dyn Context, args: &[Value]) -> Value {
         Err(e) => return Value::Error(e),
     };
     // 101-111 → 1-11 (treat same; ignoring manually-hidden rows is not supported)
-    let fn_num = if fn_num >= 101 && fn_num <= 111 {
+    let fn_num = if (101..=111).contains(&fn_num) {
         fn_num - 100
     } else {
         fn_num
@@ -1327,7 +1327,7 @@ fn aggregate(ctx: &mut dyn Context, args: &[Value]) -> Value {
     let skip_errors = matches!(opts, 2 | 3 | 6 | 7);
 
     // data refs start at index 2; k (if needed) is the last arg
-    let needs_k = fn_num >= 14 && fn_num <= 19;
+    let needs_k = (14..=19).contains(&fn_num);
     let (data_args, k_arg) = if needs_k && args.len() >= 4 {
         (&args[2..args.len() - 1], Some(&args[args.len() - 1]))
     } else {
@@ -1340,12 +1340,7 @@ fn aggregate(ctx: &mut dyn Context, args: &[Value]) -> Value {
         for cell in ctx.flatten(v) {
             match cell {
                 Value::Number(num) => nums.push(num),
-                Value::Error(e) => {
-                    if !skip_errors {
-                        return Value::Error(e);
-                    }
-                    // skip
-                }
+                Value::Error(e) if !skip_errors => return Value::Error(e),
                 _ => {}
             }
         }
@@ -1585,7 +1580,7 @@ fn extract_matrix(ctx: &mut dyn Context, v: &Value) -> Result<(usize, usize, Vec
 
 /// In-place LU decomposition (Gaussian elimination with partial pivoting).
 /// Returns the sign of the permutation for determinant computation.
-fn lu_decompose(m: &mut Vec<f64>, n: usize) -> Result<f64, CellError> {
+fn lu_decompose(m: &mut [f64], n: usize) -> Result<f64, CellError> {
     let mut sign = 1.0f64;
     for col in 0..n {
         // Find pivot
