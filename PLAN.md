@@ -8,7 +8,7 @@
 4. **Charts/pivot tables/images:** Preserve opaquely on round-trip. Read raw XML blobs / BIFF records, store them, write back unchanged. No rendering in TUI — but never destroy user data.
 5. **Dynamic arrays:** Deferred to post-v1. CSE array formulas supported in v1. FILTER/SORT/UNIQUE/SEQUENCE and spill behavior come later.
 6. **Crate name:** `xls` — confirmed available on crates.io.
-7. **Formula coverage:** All standard Microsoft Excel functions, implemented in 3 priority tiers.
+7. **Formula coverage:** All of Excel's ~480 worksheet functions, enumerated exhaustively in [FUNCTIONS.md](FUNCTIONS.md) and implemented one-by-one (each with its own fixture+test). Standard target ~440; dynamic-array/LAMBDA (~45) deferred post-v1; cube/web/XLL/pivot/stock (~20) unsupported with documented errors. 3-tier ordering for build sequence only.
 8. **Single crate, not a workspace.** Ship exactly one publishable crate, `xls` (the binary). `core`/`cli`/`tui` are internal modules in `src/`, not separate crates. Reason: a binary that depends on local path crates cannot be published alone — cargo requires every path dependency to be published with a registry version, which would force publishing 4 crates. Module boundaries + Cargo features preserve the same dependency isolation (core never compiles UI deps) with one published artifact.
 9. **Feature gating:** `default = ["cli", "tui"]`. The `cli` feature pulls `clap`; the `tui` feature pulls `ratatui`, `crossterm`, `tui-textarea`, `arboard`. Core deps (`quick-xml`, `zip`, `cfb`, `csv`, `chrono`, `encoding_rs`, error crate) are always on. `default-features = false` yields a library exposing only `core`.
 
@@ -48,6 +48,7 @@
 - [ ] Download xlrd samples (BSD): corrupted files, invalid formulas, BIFF4, ragged rows, named ranges
 - [ ] Create handcrafted CSV edge-case files: BOM, semicolon-delimited, tab-delimited, quoted fields with newlines/commas, CRLF/LF/CR endings, empty fields, no trailing newline, double-quote escaping
 - [ ] Create handcrafted XLS/XLSX files with known values for round-trip testing
+- [ ] Create per-function formula fixtures under `tests/fixtures/formulas/` — one `.xlsx` per function whose behavior depends on cell layout/ranges/cross-sheet, authored in real Excel with expected results as JSON ground truth (see FUNCTIONS.md "definition of done"). Pure functions use inline KAT tests instead.
 - [ ] Add a LICENSES file documenting the source and license of each test fixture
 
 ## Core Data Model (`core` module)
@@ -158,9 +159,13 @@
 - [ ] Implement dirty cell tracking and incremental recalculation
 - [ ] Implement circular reference detection (DFS 3-color, Tarjan SCC)
 - [ ] Implement volatile function handling: always add to dirty set
-- [ ] Implement Tier 1 functions (MVP — 30 functions): SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, CONCATENATE, CONCAT, LEN, LEFT, RIGHT, MID, TRIM, UPPER, LOWER, ROUND, ABS, MOD, INT, IFERROR, ISBLANK, ISERROR, ISNUMBER, ISTEXT, ROW, COLUMN, TODAY, NOW
-- [ ] Implement Tier 2 functions (essential — 60+ functions): VLOOKUP, HLOOKUP, INDEX, MATCH, SUMIF, SUMIFS, COUNTIF, COUNTIFS, AVERAGEIF, AVERAGEIFS, TEXT, VALUE, FIND, SEARCH, SUBSTITUTE, REPLACE, DATE, TIME, YEAR, MONTH, DAY, HOUR, MINUTE, SECOND, DATEVALUE, TIMEVALUE, DATEDIF, EDATE, EOMONTH, DAYS, POWER, SQRT, EXP, LN, LOG, LOG10, SIGN, CEILING, FLOOR, MROUND, TRUNC, ROUNDUP, ROUNDDOWN, IFS, SWITCH, LARGE, SMALL, RANK, MEDIAN, STDEV, STDEVP, VAR, VARP, TEXTJOIN, REPT, EXACT, T, N, TYPE, ROWS, COLUMNS, ADDRESS, INDIRECT, OFFSET, CHOOSE, PROPER, ISLOGICAL, ISERR, ISNA, ISREF, ISODD, ISEVEN, ERROR.TYPE, NA, HYPERLINK, WEEKDAY, WEEKNUM, ISOWEEKNUM
-- [ ] Implement Tier 3 functions (extended — 60+ functions): XLOOKUP, XMATCH, FILTER, SORT, SORTBY, UNIQUE, SEQUENCE, RANDARRAY, LET, LAMBDA, PMT, FV, PV, NPV, IRR, MIRR, RATE, NPER, IPMT, PPMT, SLN, DDB, SUMPRODUCT, SUBTOTAL, AGGREGATE, RAND, RANDBETWEEN, PI, SIN, COS, TAN, ASIN, ACOS, ATAN, ATAN2, RADIANS, DEGREES, FACT, COMBIN, PERMUT, GCD, LCM, QUOTIENT, PERCENTILE, QUARTILE, CORREL, COVAR, FORECAST, NORM.DIST, NORM.INV, NORM.S.DIST, T.DIST, T.INV, CLEAN, CHAR, CODE, NUMBERVALUE, WORKDAY, NETWORKDAYS, DAYS360, LOOKUP, AREAS, TRANSPOSE, MODE, CELL, INFO
+- [ ] **Function implementation is tracked exhaustively in [FUNCTIONS.md](FUNCTIONS.md)** — every one of Excel's ~480 functions is a checkbox there, grouped by Microsoft category, tagged by tier (`[T1]`/`[T2]`/`[T3]`), deferral (`[DA]` dynamic-array, `[LAMBDA]`), or unsupported (`[EXT]` cube/web/XLL/pivot). Implement **one function at a time** per the "definition of done" in that file: implement → coercion/error parity → fixture (inline KAT or workbook `.xlsx`) → test (≥3 cases) → parity note.
+- [ ] Build the function dispatch registry: case-insensitive name → fn pointer, arity metadata, volatile flag set
+- [ ] Tier 1 (MVP, 30 fns) — see `[T1]` in FUNCTIONS.md; gate v0.1 on these
+- [ ] Tier 2 (essential, ~90 fns) — see `[T2]` in FUNCTIONS.md
+- [ ] Tier 3 (extended, remainder of standard fns) — see `[T3]` in FUNCTIONS.md
+- [ ] Compatibility aliases (~41) — implement legacy names as thin delegates to modern `X.Y` functions (FUNCTIONS.md → Compatibility)
+- [ ] Stub `[EXT]` functions (cube/web/XLL/pivot/stock) to documented `#N/A`/unsupported errors
 - [ ] Implement CSE array formula evaluation
 - [ ] Implement implicit intersection (`@` operator)
 - [ ] Write evaluation tests: known-answer tests for each function, edge cases, error propagation, cross-sheet formulas
