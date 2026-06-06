@@ -103,7 +103,8 @@ fn run_app(mut app: App) -> anyhow::Result<()> {
                 handle_key(&mut app, &mut editor, key);
             }
             Event::Mouse(m) => handle_mouse(&mut app, &mut editor, m),
-            Event::Resize(_, _) => {}
+            // After a resize, re-reveal the cursor in the new viewport.
+            Event::Resize(_, _) => app.scroll_to_cursor = true,
             _ => {}
         }
     }
@@ -483,14 +484,24 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
                 app.move_to(r, c, true); // extend selection
             }
         }
+        // Wheel scrolls the view without moving the cursor. Shift+vertical wheel
+        // scrolls horizontally (common trackpad/terminal convention).
         MouseEventKind::ScrollDown => {
-            app.move_by(3, 0, false);
+            if m.modifiers.contains(KeyModifiers::SHIFT) {
+                app.scroll_by(0, 3);
+            } else {
+                app.scroll_by(3, 0);
+            }
         }
         MouseEventKind::ScrollUp => {
-            app.move_by(-3, 0, false);
+            if m.modifiers.contains(KeyModifiers::SHIFT) {
+                app.scroll_by(0, -3);
+            } else {
+                app.scroll_by(-3, 0);
+            }
         }
-        MouseEventKind::ScrollLeft => app.move_by(0, -3, false),
-        MouseEventKind::ScrollRight => app.move_by(0, 3, false),
+        MouseEventKind::ScrollLeft => app.scroll_by(0, -3),
+        MouseEventKind::ScrollRight => app.scroll_by(0, 3),
         _ => {}
     }
 }

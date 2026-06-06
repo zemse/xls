@@ -68,10 +68,14 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
     let si = app.active_sheet_idx();
     let frozen = app.wb.sheets[si].frozen;
 
-    // Ensure the cursor is visible before computing visible ranges.
+    // Scroll to reveal the cursor only when it has just moved; mouse-wheel
+    // scrolling sets scroll offsets directly and must not snap back.
     let grid_w = area.width - layout::ROW_HEADER_WIDTH;
     let grid_h = area.height - layout::HEADER_HEIGHT;
-    app.ensure_visible(grid_w, grid_h);
+    if app.scroll_to_cursor {
+        app.ensure_visible(grid_w, grid_h);
+        app.scroll_to_cursor = false;
+    }
 
     // Build the list of visible columns: frozen cols [0..frozen.cols), then the
     // scrolling window starting at scroll_col. Record (col, x, width).

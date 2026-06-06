@@ -10,6 +10,10 @@ use crate::core::{Cell, Workbook};
 use super::layout;
 use super::parse::{edit_seed, parse_input};
 
+/// How many empty rows/columns past the data extent the view may scroll, so the
+/// last row/column isn't jammed against the viewport edge.
+const MARGIN: u32 = 10;
+
 /// The interaction mode the app is currently in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -64,6 +68,10 @@ pub struct App {
     /// Top-left visible (scrolling) cell.
     pub scroll_row: u32,
     pub scroll_col: u32,
+    /// When set, the next render scrolls the view to reveal the cursor. Cursor
+    /// moves set it; direct view scrolling (mouse wheel) does not — so the wheel
+    /// can move the view independently of the cursor.
+    pub scroll_to_cursor: bool,
 
     pub mode: Mode,
     pub dialog: Option<Dialog>,
@@ -104,6 +112,7 @@ impl App {
             anchor_col: 0,
             scroll_row: 0,
             scroll_col: 0,
+            scroll_to_cursor: true,
             mode: Mode::Normal,
             dialog: None,
             modified: false,
@@ -172,6 +181,7 @@ impl App {
             self.anchor_row = r;
             self.anchor_col = c;
         }
+        self.scroll_to_cursor = true;
     }
 
     pub fn move_to(&mut self, row: u32, col: u32, extend: bool) {
@@ -181,6 +191,23 @@ impl App {
             self.anchor_row = self.cursor_row;
             self.anchor_col = self.cursor_col;
         }
+        self.scroll_to_cursor = true;
+    }
+
+    /// Scroll the view by a delta **without** moving the cursor (mouse wheel).
+    /// Clamps within the frozen panes and the sheet's data extent (+ a small
+    /// margin) so the view can't get lost in empty space.
+    pub fn scroll_by(&mut self, d_row: i64, d_col: i64) {
+        let si = self.active_sheet_idx();
+        let frozen = self.wb.sheets[si].frozen;
+        let (rows, cols) = self.wb.sheets[si].dimensions();
+        // Allow scrolling a little past the last data cell for breathing room.
+        let max_row = rows.saturating_add(MARGIN).min(layout::MAX_ROW);
+        let max_col = cols.saturating_add(MARGIN).min(layout::MAX_COL);
+        self.scroll_row =
+            (self.scroll_row as i64 + d_row).clamp(frozen.rows as i64, max_row as i64) as u32;
+        self.scroll_col =
+            (self.scroll_col as i64 + d_col).clamp(frozen.cols as i64, max_col as i64) as u32;
     }
 
     pub fn jump_data_edge(&mut self, d_row: i64, d_col: i64, extend: bool) {
@@ -538,6 +565,34 @@ mod tests {
         a.move_to(3, 3, false);
         a.paste("");
         assert_eq!(a.sheet().value(3, 3), CellValue::Number(7.0));
+    }
+
+    #[test]
+    fn wheel_scroll_is_independent_of_cursor() {
+        let mut a = app();
+        // Put some data so the extent allows scrolling.
+        a.move_to(50, 10, false);
+        a.commit_edit("x", 0, 0);
+        a.move_to(0, 0, false);
+        let (cr, cc) = (a.cursor_row, a.cursor_col);
+        // Simulate a render consuming the snap-to-cursor request.
+        a.scroll_to_cursor = false;
+        a.scroll_by(5, 0);
+        assert_eq!(a.scroll_row, 5);
+        // Cursor unchanged and a wheel scroll does not request a snap-back.
+        assert_eq!((a.cursor_row, a.cursor_col), (cr, cc));
+        assert!(!a.scroll_to_cursor);
+        // Scrolling up past the top clamps at 0.
+        a.scroll_by(-100, 0);
+        assert_eq!(a.scroll_row, 0);
+    }
+
+    #[test]
+    fn cursor_move_requests_scroll() {
+        let mut a = app();
+        a.scroll_to_cursor = false;
+        a.move_by(1, 0, false);
+        assert!(a.scroll_to_cursor);
     }
 
     #[test]
