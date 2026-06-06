@@ -62,10 +62,18 @@ fn draw_formula_bar(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
 
 fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
     app.cell_rects.clear();
-    app.grid_area = (area.x, area.y, area.width, area.height);
     if area.width <= layout::ROW_HEADER_WIDTH || area.height <= layout::HEADER_HEIGHT {
+        app.grid_area = (area.x, area.y, area.width, area.height);
         return;
     }
+
+    // Reserve a 1-cell strip on the right / bottom for the scrollbars when
+    // there's enough room, then draw the cell grid into the shrunk `area`.
+    let full = area;
+    let vbar = u16::from(full.width > layout::ROW_HEADER_WIDTH + 3);
+    let hbar = u16::from(full.height > layout::HEADER_HEIGHT + 3);
+    let area = Rect::new(full.x, full.y, full.width - vbar, full.height - hbar);
+    app.grid_area = (area.x, area.y, area.width, area.height);
 
     let si = app.active_sheet_idx();
     let frozen = app.wb.sheets[si].frozen;
@@ -247,6 +255,105 @@ fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
         f.render_widget(Clear, rect);
         f.render_widget(editor.widget(), rect);
         app.edit_rects.push((cx, ry, w));
+    }
+
+    // Scrollbars along the reserved right/bottom strips. Positions reflect the
+    // scroll offset within the sheet's data extent (so the thumb tracks where
+    // you are in the used range).
+    let (data_rows, data_cols) = app.wb.sheets[si].dimensions();
+    app.vscroll = None;
+    app.hscroll = None;
+    let buf = f.buffer_mut();
+    if vbar > 0 {
+        let (bx, by, body_h) = (
+            full.x + full.width - 1,
+            area.y + layout::HEADER_HEIGHT,
+            area.height - layout::HEADER_HEIGHT,
+        );
+        let visible = body_h as usize;
+        let total = (data_rows as usize).max(app.scroll_row as usize + visible);
+        draw_scrollbar(
+            buf,
+            bx,
+            by,
+            body_h,
+            true,
+            app.scroll_row as usize,
+            total,
+            visible,
+        );
+        app.vscroll = Some((bx, by, body_h, total, visible));
+    }
+    if hbar > 0 {
+        let (bx, by, body_w) = (
+            area.x + layout::ROW_HEADER_WIDTH,
+            full.y + full.height - 1,
+            area.width - layout::ROW_HEADER_WIDTH,
+        );
+        // Columns have variable width; approximate the visible count.
+        let visible = (body_w / layout::DEFAULT_COL_WIDTH).max(1) as usize;
+        let total = (data_cols as usize).max(app.scroll_col as usize + visible);
+        draw_scrollbar(
+            buf,
+            bx,
+            by,
+            body_w,
+            false,
+            app.scroll_col as usize,
+            total,
+            visible,
+        );
+        app.hscroll = Some((bx, by, body_w, total, visible));
+    }
+}
+
+/// Paint a background-filled scrollbar (track + thumb) along a 1-cell strip.
+/// `vertical` selects orientation; `len` is the track length in cells. We paint
+/// cell backgrounds rather than glyphs so the bar stays continuous across
+/// terminals that add inter-row padding (per md-tui's approach).
+#[allow(clippy::too_many_arguments)]
+fn draw_scrollbar(
+    buf: &mut Buffer,
+    x: u16,
+    y: u16,
+    len: u16,
+    vertical: bool,
+    scroll: usize,
+    total: usize,
+    visible: usize,
+) {
+    let track = len as usize;
+    if track == 0 {
+        return;
+    }
+    let (thumb_top, thumb_len) = if total <= visible || total == 0 {
+        (0, track)
+    } else {
+        let h = (track * visible / total).clamp(1, track);
+        let span = track - h;
+        let max_scroll = total - visible;
+        let top = (scroll * span + max_scroll / 2)
+            .checked_div(max_scroll)
+            .unwrap_or(0);
+        (top.min(span), h)
+    };
+    for i in 0..track {
+        let in_thumb = i >= thumb_top && i < thumb_top + thumb_len;
+        let color = if in_thumb {
+            theme::scrollbar_thumb()
+        } else {
+            theme::scrollbar_track()
+        };
+        let (cx, cy) = if vertical {
+            (x, y + i as u16)
+        } else {
+            (x + i as u16, y)
+        };
+        if cx < buf.area.right() && cy < buf.area.bottom() {
+            let cell = &mut buf[(cx, cy)];
+            cell.set_char(' ');
+            cell.set_bg(color);
+        }
     }
 }
 

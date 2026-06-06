@@ -23,6 +23,8 @@ pub const SURFACE1: Color = Color::Rgb(69, 71, 90); // #45475a
 
 /// Muted foreground — grid lines, frozen separators, dimmed labels.
 pub const OVERLAY0: Color = Color::Rgb(108, 112, 134); // #6c7086
+/// Brighter muted tone — scrollbar thumb.
+pub const OVERLAY1: Color = Color::Rgb(127, 132, 156); // #7f849c
 
 /// Primary foreground — cell contents.
 pub const TEXT: Color = Color::Rgb(205, 214, 244); // #cdd6f4
@@ -79,6 +81,16 @@ pub fn error_fg() -> Color {
 /// The thin separator drawn after a frozen pane.
 pub fn frozen_separator() -> Color {
     OVERLAY0
+}
+
+/// Scrollbar track (the groove the thumb slides in).
+pub fn scrollbar_track() -> Color {
+    SURFACE0
+}
+
+/// Scrollbar thumb (the draggable position indicator).
+pub fn scrollbar_thumb() -> Color {
+    OVERLAY1
 }
 
 /// The cell-address "name box" at the left of the formula bar.

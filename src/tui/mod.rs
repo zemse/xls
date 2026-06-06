@@ -460,6 +460,10 @@ fn sort_key(v: &crate::core::CellValue) -> f64 {
 fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
+            // Scrollbar press?
+            if app.scrollbar_drag(m.column, m.row) {
+                return;
+            }
             // Tab click?
             if let Some((idx, _, _, _)) = app
                 .tab_rects
@@ -485,6 +489,10 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => {
+            // Dragging a scrollbar scrolls; otherwise extend the selection.
+            if app.scrollbar_drag(m.column, m.row) {
+                return;
+            }
             if let Some((r, c)) = hit_cell(app, m.column, m.row) {
                 app.move_to(r, c, true); // extend selection
             }

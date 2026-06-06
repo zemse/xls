@@ -14,6 +14,19 @@ use super::parse::{edit_seed, parse_input};
 /// last row/column isn't jammed against the viewport edge.
 const MARGIN: u32 = 10;
 
+/// Map a click `offset` along a scrollbar track of `track` cells to a scroll
+/// position, centering the viewport's thumb on the click.
+fn scroll_pos_from_track(offset: usize, track: usize, total: usize, visible: usize) -> usize {
+    if track <= 1 || total <= visible {
+        return 0;
+    }
+    let max_scroll = total - visible;
+    // Fraction of the track clicked → fraction of the scrollable span. Dividing
+    // by `track - 1` lets the first/last track cell reach 0 / max_scroll exactly.
+    let denom = track - 1;
+    ((offset * max_scroll + denom / 2) / denom).min(max_scroll)
+}
+
 /// The interaction mode the app is currently in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -98,6 +111,10 @@ pub struct App {
     pub edit_rects: Vec<(u16, u16, u16)>,
     /// Grid body area in screen coords (x, y, w, h) for wheel/region tests.
     pub grid_area: (u16, u16, u16, u16),
+    /// Vertical/horizontal scrollbar geometry for mouse interaction, set by the
+    /// renderer: (x, y, len, total, visible). `None` when not drawn.
+    pub vscroll: Option<(u16, u16, u16, usize, usize)>,
+    pub hscroll: Option<(u16, u16, u16, usize, usize)>,
 }
 
 impl App {
@@ -130,6 +147,8 @@ impl App {
             tab_rects: Vec::new(),
             edit_rects: Vec::new(),
             grid_area: (0, 0, 0, 0),
+            vscroll: None,
+            hscroll: None,
         }
     }
 
@@ -197,6 +216,36 @@ impl App {
             self.anchor_col = self.cursor_col;
         }
         self.scroll_to_cursor = true;
+    }
+
+    /// Handle a mouse press/drag at `(col, row)` on a scrollbar. Returns true if
+    /// it landed on one (and scrolled the view accordingly).
+    pub fn scrollbar_drag(&mut self, col: u16, row: u16) -> bool {
+        if let Some((x, y, len, total, visible)) = self.vscroll
+            && col == x
+            && row >= y
+            && row < y + len
+        {
+            self.scroll_row =
+                scroll_pos_from_track((row - y) as usize, len as usize, total, visible)
+                    .min(layout::MAX_ROW as usize) as u32;
+            let si = self.active_sheet_idx();
+            self.scroll_row = self.scroll_row.max(self.wb.sheets[si].frozen.rows);
+            return true;
+        }
+        if let Some((x, y, len, total, visible)) = self.hscroll
+            && row == y
+            && col >= x
+            && col < x + len
+        {
+            self.scroll_col =
+                scroll_pos_from_track((col - x) as usize, len as usize, total, visible)
+                    .min(layout::MAX_COL as usize) as u32;
+            let si = self.active_sheet_idx();
+            self.scroll_col = self.scroll_col.max(self.wb.sheets[si].frozen.cols);
+            return true;
+        }
+        false
     }
 
     /// If screen `(col, row)` falls inside an active edit field, return the
@@ -599,6 +648,23 @@ mod tests {
         // Scrolling up past the top clamps at 0.
         a.scroll_by(-100, 0);
         assert_eq!(a.scroll_row, 0);
+    }
+
+    #[test]
+    fn scrollbar_drag_maps_to_scroll() {
+        let mut a = app();
+        // Vertical bar at column 79, rows 1..21 (len 20), 200 rows total, 20 visible.
+        a.vscroll = Some((79, 1, 20, 200, 20));
+        // Click at the very top of the track → scroll near 0.
+        assert!(a.scrollbar_drag(79, 1));
+        assert_eq!(a.scroll_row, 0);
+        // Click at the bottom of the track → scroll near max (total - visible).
+        assert!(a.scrollbar_drag(79, 20));
+        assert_eq!(a.scroll_row, 180);
+        // A click off the bar returns false and changes nothing.
+        a.scroll_row = 5;
+        assert!(!a.scrollbar_drag(10, 10));
+        assert_eq!(a.scroll_row, 5);
     }
 
     #[test]
