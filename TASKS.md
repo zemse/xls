@@ -56,6 +56,55 @@ _★ = would have directly helped a real bank-statement→Google-Sheets task (ap
 - [ ] **Streaming read for huge files** — avoid loading the whole workbook into memory. _(Deferred: requires reworking the readers around a streaming API — out of scope for this pass.)_
 - [ ] **Named-range / Excel-table support** — read + write Excel named ranges and table objects. _(Deferred: defined-name model exists but full table-object round-trip is a larger effort.)_
 
+# formula engine — dynamic arrays & LAMBDA
+_The remaining unchecked entries in FUNCTIONS.md are exactly the `[DA]`
+(dynamic-array/spill) and `[LAMBDA]` families. Both need real engine work, not
+thin function additions; tackle in the order below. Check each function off in
+FUNCTIONS.md as it lands (definition-of-done = impl + coercion/errors + KAT +
+parity note, same as every other function)._
+
+## Phase 1 — spill foundation (unblocks all `[DA]`)
+- [ ] **Spill model in the engine** — a single cell's formula may return an
+  array that *spills* into neighboring cells. Needs: a spill-range concept on
+  the sheet (anchor cell owns the result; spilled cells are virtual/derived),
+  `#SPILL!` on collision with non-empty cells, dependency tracking so edits to
+  the source recalc the whole spill, and clearing the old spill region on
+  recalc. `formula::value::Value::Array` already exists — this is the recalc +
+  write-back + display plumbing around it (`engine.rs`, `model.rs`).
+- [ ] **CLI/TUI surfacing** — `set A1 '=SORT(B:B)'` writes the anchor + shows
+  the spilled cells; `eval` already grids array results, so mostly the
+  `set`/recalc/`get` path and the TUI render of a spill range.
+
+## Phase 2 — `[DA]` functions (after spill lands)
+_★ priority order — **`SORT` first** (most-requested), then the filter/shape set._
+- [ ] ★ **`SORT`** — sort an array/range by column(s), asc/desc.
+- [ ] ★ **`SORTBY`** — sort an array by one or more key arrays.
+- [ ] ★ **`UNIQUE`** — distinct rows/values.
+- [ ] ★ **`FILTER`** — keep rows where a condition array is TRUE (the
+  "keep rows where col A is a number" case; pairs with `eval`'s grid output).
+- [ ] **`SEQUENCE`** — generate a rows×cols number sequence.
+- [ ] **`RANDARRAY`** — random array (register volatile).
+- [ ] **`VSTACK` / `HSTACK`** — stack arrays vertically / horizontally.
+- [ ] **`TAKE` / `DROP`** — take/drop first/last rows or columns.
+- [ ] **`CHOOSEROWS` / `CHOOSECOLS`** — pick rows/columns by index.
+- [ ] **`TOROW` / `TOCOL`** — flatten an array to a single row/column.
+- [ ] **`WRAPROWS` / `WRAPCOLS`** — wrap a vector into a 2-D array.
+- [ ] **`EXPAND`** — pad an array to a target size.
+- [ ] **`TRIMRANGE`** — trim blank leading/trailing rows/cols.
+- [ ] **`TEXTSPLIT`** — split text into an array by delimiters (Text category).
+- [ ] **`MODE.MULT`** — all modes as a spilled array (Statistical category).
+
+## Phase 3 — `[LAMBDA]` (closures + iteration)
+- [ ] **First-class function values** — a `LAMBDA` value flowing through
+  `formula::value::Value` (params + captured body), `LAMBDA(params, body)` to
+  construct, and calling a lambda value as a function. Also `ISOMITTED` for
+  omitted lambda args.
+- [ ] **`LET`** — bind names to sub-expressions within one formula (name
+  resolution in the evaluator/`context`).
+- [ ] **`MAP` / `REDUCE` / `SCAN`** — apply a lambda across array element(s).
+- [ ] **`BYROW` / `BYCOL`** — apply a lambda per row / per column.
+- [ ] **`MAKEARRAY`** — build an `r×c` array from `LAMBDA(r, c)`.
+
 # later
 - [ ] Test on macOS Terminal, iTerm2, WezTerm — verify mouse, colors, Unicode _(requires interactive human verification on real terminals — logic + render math are unit-tested)_
 - [ ] Publish to crates.io as `xls` _(deferred: publishing is an irreversible public action — left for the maintainer to run `cargo publish`)_
