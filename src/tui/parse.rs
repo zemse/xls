@@ -40,17 +40,12 @@ pub fn parse_input(s: &str) -> Cell {
 }
 
 /// Parse a number the way a spreadsheet entry field would: plain decimals,
-/// optional sign, scientific notation, and a trailing `%` (divides by 100).
-/// Rejects strings with surrounding junk so that e.g. `"1 2"` stays text.
+/// optional sign, scientific notation, a trailing `%` (divides by 100), and
+/// thousands separators (`6,000.00`, `1,51,302.63`) which are stripped so the
+/// value is stored as a real number — exporting correctly to Excel. Rejects
+/// strings with surrounding junk so that e.g. `"1 2"` stays text.
 fn parse_number(s: &str) -> Option<f64> {
-    let t = s.trim();
-    if t.is_empty() {
-        return None;
-    }
-    if let Some(pct) = t.strip_suffix('%') {
-        return pct.trim().parse::<f64>().ok().map(|n| n / 100.0);
-    }
-    t.parse::<f64>().ok()
+    crate::core::formula::coerce::parse_number_text(s)
 }
 
 /// The seed text shown in the editor when editing an existing cell: the formula
@@ -87,6 +82,9 @@ mod tests {
         assert_eq!(parse_input("-3.5"), Cell::Number(-3.5));
         assert_eq!(parse_input("1e3"), Cell::Number(1000.0));
         assert_eq!(parse_input("50%"), Cell::Number(0.5));
+        // Thousands-separated numbers become real numbers (no comma stored).
+        assert_eq!(parse_input("6,000.00"), Cell::Number(6000.0));
+        assert_eq!(parse_input("1,51,302.63"), Cell::Number(151302.63));
     }
 
     #[test]

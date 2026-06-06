@@ -936,7 +936,9 @@ fn parse_cell_ref(wb: &Workbook, spec: &str) -> anyhow::Result<CellRef> {
 ///
 /// * Starts with `=` → Formula
 /// * `true` / `false` (case-insensitive) → Bool
-/// * Parses as f64 → Number
+/// * Parses as a number → Number — including `%` and thousands separators
+///   (`6,000.00`, `1,51,302.63`), which are stripped so the cell stores a real
+///   number and exports correctly to Excel
 /// * Otherwise → Text
 fn parse_value_string(s: &str) -> Cell {
     if s.starts_with('=') {
@@ -951,7 +953,7 @@ fn parse_value_string(s: &str) -> Cell {
     if s.eq_ignore_ascii_case("false") {
         return Cell::Bool(false);
     }
-    if let Ok(n) = s.parse::<f64>() {
+    if let Some(n) = core::formula::coerce::parse_number_text(s) {
         return Cell::Number(n);
     }
     Cell::Text(s.to_string())
