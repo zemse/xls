@@ -92,6 +92,10 @@ pub struct App {
     pub cell_rects: Vec<(u32, u32, u16, u16, u16, u16)>,
     /// Sheet-tab hit rects: (sheet_index, x, y, w).
     pub tab_rects: Vec<(usize, u16, u16, u16)>,
+    /// Screen regions (text_start_x, y, width) where a click repositions the
+    /// edit caret rather than moving the cell cursor. Set by the renderer in
+    /// Edit mode (the formula-bar editor and the in-place cell editor).
+    pub edit_rects: Vec<(u16, u16, u16)>,
     /// Grid body area in screen coords (x, y, w, h) for wheel/region tests.
     pub grid_area: (u16, u16, u16, u16),
 }
@@ -124,6 +128,7 @@ impl App {
             last_find: String::new(),
             cell_rects: Vec::new(),
             tab_rects: Vec::new(),
+            edit_rects: Vec::new(),
             grid_area: (0, 0, 0, 0),
         }
     }
@@ -192,6 +197,15 @@ impl App {
             self.anchor_col = self.cursor_col;
         }
         self.scroll_to_cursor = true;
+    }
+
+    /// If screen `(col, row)` falls inside an active edit field, return the
+    /// caret character column the click maps to (offset from the field's text
+    /// start). Used so clicking while editing repositions the caret.
+    pub fn edit_caret_at(&self, col: u16, row: u16) -> Option<usize> {
+        self.edit_rects.iter().find_map(|&(x, y, w)| {
+            (row == y && col >= x && col < x + w).then(|| (col - x) as usize)
+        })
     }
 
     /// Scroll the view by a delta **without** moving the cursor (mouse wheel).
@@ -585,6 +599,18 @@ mod tests {
         // Scrolling up past the top clamps at 0.
         a.scroll_by(-100, 0);
         assert_eq!(a.scroll_row, 0);
+    }
+
+    #[test]
+    fn edit_caret_hit_test() {
+        let mut a = app();
+        // Editor text starts at x=10 on row 0, width 8 (cols 10..18).
+        a.edit_rects.push((10, 0, 8));
+        assert_eq!(a.edit_caret_at(10, 0), Some(0)); // first char
+        assert_eq!(a.edit_caret_at(13, 0), Some(3));
+        assert_eq!(a.edit_caret_at(17, 0), Some(7)); // last column in field
+        assert_eq!(a.edit_caret_at(18, 0), None); // just past the field
+        assert_eq!(a.edit_caret_at(13, 1), None); // wrong row
     }
 
     #[test]

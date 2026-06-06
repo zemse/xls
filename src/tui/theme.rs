@@ -150,3 +150,9 @@ pub fn dialog_border() -> Style {
 pub fn dialog() -> Style {
     Style::default().fg(TEXT).bg(SURFACE0)
 }
+
+/// The active text editor (formula bar in Edit mode, and the in-place cell
+/// editor) — a bright input field that stands out over the grid.
+pub fn editor() -> Style {
+    Style::default().fg(CRUST).bg(LAVENDER)
+}

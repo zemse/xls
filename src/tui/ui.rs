@@ -25,8 +25,9 @@ pub fn draw(f: &mut Frame, app: &mut App, editor: &Editor) {
     ])
     .split(area);
 
+    app.edit_rects.clear();
     draw_formula_bar(f, app, editor, chunks[0]);
-    draw_grid(f, app, chunks[1]);
+    draw_grid(f, app, editor, chunks[1]);
     draw_tabs(f, app, chunks[2]);
     draw_status(f, app, chunks[3]);
 
@@ -35,7 +36,7 @@ pub fn draw(f: &mut Frame, app: &mut App, editor: &Editor) {
     }
 }
 
-fn draw_formula_bar(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
+fn draw_formula_bar(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
     let label = app.cursor_label();
     let label_w = (label.len() as u16 + 2).max(6);
     let cols = Layout::horizontal([Constraint::Length(label_w), Constraint::Min(1)]).split(area);
@@ -49,6 +50,7 @@ fn draw_formula_bar(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
     if app.mode == Mode::Edit {
         // Live editor in the formula bar.
         f.render_widget(editor.widget(), cols[1]);
+        app.edit_rects.push((cols[1].x, cols[1].y, cols[1].width));
     } else {
         let content = app.formula_bar_text();
         f.render_widget(
@@ -58,7 +60,7 @@ fn draw_formula_bar(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
     }
 }
 
-fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
+fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
     app.cell_rects.clear();
     app.grid_area = (area.x, area.y, area.width, area.height);
     if area.width <= layout::ROW_HEADER_WIDTH || area.height <= layout::HEADER_HEIGHT {
@@ -180,12 +182,17 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let sel = app.selection();
+    // Screen rect of the active cell, captured for the in-place editor.
+    let mut cursor_rect: Option<(u16, u16, u16)> = None;
 
     // Body cells.
     for &(row, ry) in &row_layout {
         for &(col, cx, cw) in &col_layout {
             let in_sel = sel.contains(row, col);
             let is_cursor = row == app.cursor_row && col == app.cursor_col;
+            if is_cursor {
+                cursor_rect = Some((cx, ry, cw));
+            }
 
             let mut style = cell_style(app, si, row, col);
             if is_cursor {
@@ -226,6 +233,20 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
                 buf[(sep_x, ry)].set_fg(theme::frozen_separator());
             }
         }
+    }
+
+    // In-place cell editor: overlay the live editor on the active cell while
+    // editing, widened rightward to fit the text (like Excel). The formula bar
+    // shows the same editor; both let the caret be clicked/arrowed.
+    if app.mode == Mode::Edit
+        && let Some((cx, ry, cw)) = cursor_rect
+    {
+        let want = (editor.len() as u16).saturating_add(2).max(cw);
+        let w = want.min(x_end.saturating_sub(cx));
+        let rect = Rect::new(cx, ry, w, 1);
+        f.render_widget(Clear, rect);
+        f.render_widget(editor.widget(), rect);
+        app.edit_rects.push((cx, ry, w));
     }
 }
 

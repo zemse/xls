@@ -470,12 +470,17 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
                 app.switch_sheet(idx);
                 return;
             }
-            if let Some((r, c)) = hit_cell(app, m.column, m.row) {
-                if app.mode == Mode::Edit {
-                    // Clicking elsewhere while editing commits.
-                    let text = editor.text();
-                    app.commit_edit(&text, 0, 0);
+            // While editing, a click inside the edit field moves the caret;
+            // a click elsewhere commits before relocating the cell cursor.
+            if app.mode == Mode::Edit {
+                if let Some(col) = app.edit_caret_at(m.column, m.row) {
+                    editor.set_caret_col(col);
+                    return;
                 }
+                let text = editor.text();
+                app.commit_edit(&text, 0, 0);
+            }
+            if let Some((r, c)) = hit_cell(app, m.column, m.row) {
                 app.move_to(r, c, false);
             }
         }
@@ -524,8 +529,9 @@ fn start_edit(app: &mut App, editor: &mut Editor, seed_char: Option<char>) {
         None => parse::edit_seed(app.sheet().get(app.cursor_row, app.cursor_col)),
     };
     *editor = Editor::new(&seed);
+    editor.set_style(theme::editor());
     app.mode = Mode::Edit;
-    app.status = "Editing — Esc cancel, Enter/Tab confirm".into();
+    app.status = "Editing — Esc cancel, Enter/Tab confirm · click/←→ to move caret".into();
 }
 
 fn open_dialog(app: &mut App, editor: &mut Editor, dialog: Dialog, seed: &str) {

@@ -23,6 +23,29 @@ impl Editor {
         self.area.lines().join("\n")
     }
 
+    /// Number of characters in the content (display-width approximation for a
+    /// single line of plain text). Used to size the in-place editor.
+    pub fn len(&self) -> usize {
+        self.area
+            .lines()
+            .first()
+            .map(|l| l.chars().count())
+            .unwrap_or(0)
+    }
+
+    /// Move the text caret to character column `col` (clamped to the content).
+    /// Used to position the caret from a mouse click.
+    pub fn set_caret_col(&mut self, col: usize) {
+        let c = col.min(self.len()) as u16;
+        self.area.move_cursor(CursorMove::Jump(0, c));
+    }
+
+    /// Style the editor's text (background/foreground) — e.g. to make an
+    /// in-place edit box stand out over the grid.
+    pub fn set_style(&mut self, style: Style) {
+        self.area.set_style(style);
+    }
+
     /// Feed a crossterm key/paste event into the editor. Returns true if the
     /// content changed.
     pub fn input(&mut self, input: impl Into<Input>) -> bool {
