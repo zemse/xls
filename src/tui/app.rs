@@ -215,6 +215,8 @@ pub struct App {
     pub col_header_rects: Vec<(u32, u16, u16)>,
     /// Active column resize drag: (col, left_x). `None` when not resizing.
     pub resizing_col: Option<(u32, u16)>,
+    /// Last left-click (row, col, when) for double-click detection.
+    pub last_click: Option<(u32, u32, std::time::Instant)>,
 }
 
 impl App {
@@ -237,7 +239,8 @@ impl App {
             mode: Mode::Normal,
             dialog: None,
             modified: false,
-            status: "arrows move · F2/Enter edit · : commands · Ctrl+S save · q quit".to_string(),
+            status: "arrows move · F2/double-click edit · type to replace · : commands · Ctrl+S save · q quit"
+                .to_string(),
             should_quit: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -251,7 +254,26 @@ impl App {
             hscroll: None,
             col_header_rects: Vec::new(),
             resizing_col: None,
+            last_click: None,
         }
+    }
+
+    /// Record a left-click at `(row, col)` and report whether it completes a
+    /// double-click (same cell within 400 ms). Used to start in-place editing.
+    pub fn register_click(&mut self, row: u32, col: u32) -> bool {
+        let now = std::time::Instant::now();
+        let is_double = matches!(
+            self.last_click,
+            Some((r, c, t)) if r == row && c == col
+                && now.duration_since(t) < std::time::Duration::from_millis(400)
+        );
+        // Reset after a double so a third click starts a fresh sequence.
+        self.last_click = if is_double {
+            None
+        } else {
+            Some((row, col, now))
+        };
+        is_double
     }
 
     pub fn active_sheet_idx(&self) -> usize {
@@ -813,6 +835,16 @@ mod tests {
             formula_ref_highlights("=$c$3:d4", 99),
             vec![(2, 2, 3, 3, false)]
         );
+    }
+
+    #[test]
+    fn double_click_detection() {
+        let mut a = app();
+        assert!(!a.register_click(2, 3)); // first click — single
+        assert!(a.register_click(2, 3)); // same cell quickly — double
+        assert!(!a.register_click(2, 3)); // sequence reset — single again
+        a.register_click(2, 3); // arm
+        assert!(!a.register_click(4, 5)); // different cell — single
     }
 
     #[test]

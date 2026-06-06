@@ -480,7 +480,8 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
             }
             // While editing, a click inside the edit field moves the caret;
             // a click elsewhere commits before relocating the cell cursor.
-            if app.mode == Mode::Edit {
+            let was_edit = app.mode == Mode::Edit;
+            if was_edit {
                 if let Some(col) = app.edit_caret_at(m.column, m.row) {
                     editor.set_caret_col(col);
                     return;
@@ -490,6 +491,11 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
             }
             if let Some((r, c)) = hit_cell(app, m.column, m.row) {
                 app.move_to(r, c, false);
+                // Double-click edits the cell in place (keeping its content),
+                // unlike typing which overwrites.
+                if !was_edit && app.register_click(r, c) {
+                    start_edit(app, editor, None);
+                }
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => {
@@ -548,7 +554,7 @@ fn start_edit(app: &mut App, editor: &mut Editor, seed_char: Option<char>) {
     *editor = Editor::new(&seed);
     editor.set_style(theme::editor());
     app.mode = Mode::Edit;
-    app.status = "Editing — Esc cancel, Enter/Tab confirm · click/←→ to move caret".into();
+    app.status = "Editing — Esc cancel · Enter/Tab confirm · ←→/click move caret".into();
 }
 
 fn open_dialog(app: &mut App, editor: &mut Editor, dialog: Dialog, seed: &str) {
