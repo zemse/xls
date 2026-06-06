@@ -1841,6 +1841,20 @@ mod tests {
     }
 
     #[test]
+    fn sum_coerces_numeric_text_in_ranges() {
+        // PARITY: Excel ignores text in ranges; we coerce numeric-looking text
+        // ("numbers stored as text") so they still contribute. Non-numeric text
+        // ("x") is still skipped.
+        let mut c = TestCtx::with_cells(&[
+            (0, 0, Value::Text("6,000.00".into())),
+            (1, 0, Value::Text("x".into())),
+            (2, 0, Value::Text("500.00".into())),
+            (3, 0, Value::Number(5.0)),
+        ]);
+        assert_eq!(sum(&mut c, &[rng(0, 0, 3, 0)]), Value::Number(6505.0));
+    }
+
+    #[test]
     fn rounding() {
         let mut c = TestCtx::new();
         assert_eq!(

@@ -441,36 +441,6 @@ impl Workbook {
         }
     }
 
-    /// Convert text cells that look like *formatted numbers* — those with a
-    /// thousands separator or a decimal point (e.g. `"6,000.00"`, `"500.00"`,
-    /// `"1,51,302.63"`, `"99.5"`) — into real numbers across every sheet.
-    /// Returns how many were converted.
-    ///
-    /// Applied automatically on open so "numbers stored as text" exports (bank
-    /// statements, CSV dumps) sum correctly and round-trip as numbers. The
-    /// comma/decimal requirement spares bare-integer identifiers that might lose
-    /// meaning (`"007"`, ZIP codes, account numbers) and non-numeric text
-    /// (`"Smith, John"`, `"192.168.1.1"` don't parse as a number).
-    pub fn normalize_text_numbers(&mut self) -> usize {
-        let mut converted = 0;
-        for sheet in &mut self.sheets {
-            let mut changes: Vec<((u32, u32), f64)> = Vec::new();
-            for (&pos, cell) in &sheet.cells {
-                if let Cell::Text(s) = cell
-                    && (s.contains(',') || s.contains('.'))
-                    && let Some(n) = crate::core::formula::coerce::parse_number_text(s)
-                {
-                    changes.push((pos, n));
-                }
-            }
-            for (pos, n) in changes {
-                sheet.cells.insert(pos, Cell::Number(n));
-                converted += 1;
-            }
-        }
-        converted
-    }
-
     pub fn add_sheet(&mut self, name: impl Into<String>) -> usize {
         self.sheets.push(Sheet::new(name));
         self.sheets.len() - 1
@@ -583,30 +553,6 @@ mod tests {
         s.delete_rows(1, 2); // removes rows 1,2 → first merge gone, second shifts up
         assert_eq!(s.merged.len(), 1);
         assert_eq!(s.merged[0].to_a1(), "A4:B4");
-    }
-
-    #[test]
-    fn normalize_text_numbers_converts_formatted_only() {
-        let mut wb = Workbook::new();
-        let s = wb.sheet_mut(0).unwrap();
-        s.set_a1("A1", Cell::Text("6,000.00".into())); // comma + decimal
-        s.set_a1("A2", Cell::Text("500.00".into())); // decimal only (sub-1000)
-        s.set_a1("A3", Cell::Text("1,51,302.63".into())); // Indian grouping
-        s.set_a1("A4", Cell::Text("007".into())); // bare int → identifier, keep
-        s.set_a1("A5", Cell::Text("12345".into())); // bare int, keep
-        s.set_a1("A6", Cell::Text("Smith, John".into())); // comma but not a number
-        s.set_a1("A7", Cell::Text("192.168.1.1".into())); // dots but not a number
-
-        let n = wb.normalize_text_numbers();
-        assert_eq!(n, 3);
-        let s = &wb.sheets[0];
-        assert_eq!(s.value(0, 0), CellValue::Number(6000.0));
-        assert_eq!(s.value(1, 0), CellValue::Number(500.0));
-        assert_eq!(s.value(2, 0), CellValue::Number(151302.63));
-        assert_eq!(s.value(3, 0), CellValue::Text("007".into())); // preserved
-        assert_eq!(s.value(4, 0), CellValue::Text("12345".into()));
-        assert_eq!(s.value(5, 0), CellValue::Text("Smith, John".into()));
-        assert_eq!(s.value(6, 0), CellValue::Text("192.168.1.1".into()));
     }
 
     #[test]

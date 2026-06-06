@@ -77,11 +77,12 @@ cat data.csv | xls eval - '=SUM(A:A)' # read CSV from stdin with `-`
 
 Run `xls --help` for the full reference and `xls <cmd> --help` per subcommand.
 
-> **Numbers stored as text:** on open, text cells that are formatted numbers
-> (a thousands separator or decimal point, e.g. `6,000.00` / `1,51,302.63`) are
-> converted to real numbers so `SUM`/`AVERAGE` work and exports read correctly
-> in Excel. Bare-integer identifiers (`007`, ZIP/account numbers) and
-> non-numeric text are left untouched. This is in-memory only until you save.
+> **Numbers stored as text:** numeric functions (`SUM`, `AVERAGE`, `MIN`, …)
+> coerce numeric-looking text (e.g. `6,000.00`, `1,51,302.63` from bank/CSV
+> exports) at evaluation time, so such cells contribute without rewriting your
+> data — the cells stay text and the file is untouched. `COUNT` stays strict
+> (so `COUNT` < `COUNTA` flags text-stored numbers). To convert permanently,
+> use `xls to-number <file> <range>` or the TUI `:tonum` on a selection.
 
 ## TUI
 

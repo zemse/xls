@@ -70,9 +70,13 @@ pub fn open_path(path: &Path) -> Result<Workbook> {
             Format::from_magic(&buf[..n])
         }
     };
-    let mut wb = match fmt {
-        Format::Xlsx => xlsx::read_path(path)?,
-        Format::Xls => xls::read_path(path)?,
+    // Note: "numbers stored as text" are coerced lazily by the formula engine
+    // when a numeric function (SUM/AVERAGE/…) reads them, so the stored cells —
+    // and on-disk fidelity — are preserved. Use `to-number` to convert them
+    // permanently.
+    match fmt {
+        Format::Xlsx => xlsx::read_path(path),
+        Format::Xls => xls::read_path(path),
         Format::Csv => {
             let f = std::fs::File::open(path)?;
             let name = path
@@ -86,14 +90,9 @@ pub fn open_path(path: &Path) -> Result<Workbook> {
                     sheet_name: name,
                     ..Default::default()
                 },
-            )?
+            )
         }
-    };
-    // "Numbers stored as text" with thousands separators or decimals (common in
-    // bank/CSV exports) are converted to real numbers so they sum and re-export
-    // correctly. Non-destructive to the file until an explicit save.
-    wb.normalize_text_numbers();
-    Ok(wb)
+    }
 }
 
 /// Save a workbook to a path, dispatching on its extension. For CSV the active

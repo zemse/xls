@@ -168,7 +168,17 @@ pub fn collect_numbers(
                             out.push(if b { 1.0 } else { 0.0 })
                         }
                         Value::Error(e) => return Err(e),
-                        _ => {} // text / blank / bool in ranges are skipped
+                        // PARITY: Excel ignores *all* text in ranges. We coerce
+                        // numeric-looking text (e.g. "6,000.00" stored as text by
+                        // bank/CSV exports) so such cells still contribute to
+                        // SUM/AVERAGE/… without mutating the stored data. Non-
+                        // numeric text and blanks are still skipped.
+                        Value::Text(s) => {
+                            if let Some(n) = super::coerce::parse_number_text(&s) {
+                                out.push(n);
+                            }
+                        }
+                        _ => {} // blank / bool (when excluded) skipped
                     }
                 }
             }
