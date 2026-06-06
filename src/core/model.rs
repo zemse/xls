@@ -204,6 +204,154 @@ impl Sheet {
             .iter()
             .any(|m| m.contains(row, col) && (m.start.row != row || m.start.col != col))
     }
+
+    /// Clear every cell (and its style) in a rectangular range.
+    pub fn clear_range(&mut self, range: CellRange) {
+        for (r, c) in range.iter_cells() {
+            self.cells.remove(&(r, c));
+            self.styles.remove(&(r, c));
+        }
+    }
+
+    /// Insert `count` blank rows at `at`, shifting rows `>= at` downward.
+    pub fn insert_rows(&mut self, at: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        self.remap(|r, c| Some((if r >= at { r + count } else { r }, c)));
+        remap_axis(&mut self.rows, |r| {
+            Some(if r >= at { r + count } else { r })
+        });
+        for m in &mut self.merged {
+            if m.start.row >= at {
+                m.start.row += count;
+            }
+            if m.end.row >= at {
+                m.end.row += count;
+            }
+        }
+    }
+
+    /// Delete `count` rows starting at `at`, shifting rows below upward.
+    pub fn delete_rows(&mut self, at: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let end = at.saturating_add(count);
+        self.remap(|r, c| match r {
+            r if r >= at && r < end => None,
+            r if r >= end => Some((r - count, c)),
+            _ => Some((r, c)),
+        });
+        remap_axis(&mut self.rows, |r| match r {
+            r if r >= at && r < end => None,
+            r if r >= end => Some(r - count),
+            _ => Some(r),
+        });
+        shrink_merged(&mut self.merged, at, count, true);
+    }
+
+    /// Insert `count` blank columns at `at`, shifting columns `>= at` rightward.
+    pub fn insert_cols(&mut self, at: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        self.remap(|r, c| Some((r, if c >= at { c + count } else { c })));
+        remap_axis(&mut self.columns, |c| {
+            Some(if c >= at { c + count } else { c })
+        });
+        for m in &mut self.merged {
+            if m.start.col >= at {
+                m.start.col += count;
+            }
+            if m.end.col >= at {
+                m.end.col += count;
+            }
+        }
+    }
+
+    /// Delete `count` columns starting at `at`, shifting columns to the right
+    /// leftward.
+    pub fn delete_cols(&mut self, at: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        let end = at.saturating_add(count);
+        self.remap(|r, c| match c {
+            c if c >= at && c < end => None,
+            c if c >= end => Some((r, c - count)),
+            _ => Some((r, c)),
+        });
+        remap_axis(&mut self.columns, |c| match c {
+            c if c >= at && c < end => None,
+            c if c >= end => Some(c - count),
+            _ => Some(c),
+        });
+        shrink_merged(&mut self.merged, at, count, false);
+    }
+
+    /// Rebuild the cell + style maps through a coordinate transform (`None`
+    /// drops the entry). Shared by the row/column insert/delete operations.
+    fn remap<F>(&mut self, f: F)
+    where
+        F: Fn(u32, u32) -> Option<(u32, u32)>,
+    {
+        let cells = std::mem::take(&mut self.cells);
+        for ((r, c), v) in cells {
+            if let Some(k) = f(r, c) {
+                self.cells.insert(k, v);
+            }
+        }
+        let styles = std::mem::take(&mut self.styles);
+        for ((r, c), v) in styles {
+            if let Some(k) = f(r, c) {
+                self.styles.insert(k, v);
+            }
+        }
+    }
+}
+
+/// Rebuild a single-axis metadata map (row/column info) through a transform.
+fn remap_axis<V, F>(map: &mut BTreeMap<u32, V>, f: F)
+where
+    F: Fn(u32) -> Option<u32>,
+{
+    let old = std::mem::take(map);
+    for (k, v) in old {
+        if let Some(nk) = f(k) {
+            map.insert(nk, v);
+        }
+    }
+}
+
+/// Adjust merged ranges for a row (`is_row`) or column deletion of `count`
+/// units at `at`: ranges fully inside the deleted band are dropped, others are
+/// clamped/shifted.
+fn shrink_merged(merged: &mut Vec<CellRange>, at: u32, count: u32, is_row: bool) {
+    let end = at.saturating_add(count);
+    let adjust = |v: u32| -> u32 {
+        if v >= end {
+            v - count
+        } else if v >= at {
+            at.saturating_sub(1)
+        } else {
+            v
+        }
+    };
+    merged.retain_mut(|m| {
+        let (s, e) = if is_row {
+            (&mut m.start.row, &mut m.end.row)
+        } else {
+            (&mut m.start.col, &mut m.end.col)
+        };
+        // Drop a merge entirely contained in the deleted band.
+        if *s >= at && *e < end {
+            return false;
+        }
+        *s = adjust(*s);
+        *e = adjust(*e);
+        *e >= *s
+    });
 }
 
 /// A workbook-scoped or sheet-scoped defined name (named range / constant).
@@ -340,6 +488,64 @@ mod tests {
         s.set(0, 0, Cell::Number(1.0));
         s.set(0, 0, Cell::Empty);
         assert!(s.get(0, 0).is_none());
+    }
+
+    #[test]
+    fn insert_and_delete_rows_shift_cells() {
+        let mut s = Sheet::new("x");
+        s.set_a1("A1", Cell::Number(1.0));
+        s.set_a1("A2", Cell::Number(2.0));
+        s.set_a1("A3", Cell::Number(3.0));
+        // Insert one row at row index 1 (A2): A2→A3, A3→A4.
+        s.insert_rows(1, 1);
+        assert_eq!(s.value(0, 0), CellValue::Number(1.0)); // A1 unchanged
+        assert_eq!(s.value(1, 0), CellValue::Empty); // new blank row
+        assert_eq!(s.value(2, 0), CellValue::Number(2.0));
+        assert_eq!(s.value(3, 0), CellValue::Number(3.0));
+        // Delete the blank row again → back to original layout.
+        s.delete_rows(1, 1);
+        assert_eq!(s.value(1, 0), CellValue::Number(2.0));
+        assert_eq!(s.value(2, 0), CellValue::Number(3.0));
+        // Deleting a populated row removes it and pulls the rest up.
+        s.delete_rows(0, 1);
+        assert_eq!(s.value(0, 0), CellValue::Number(2.0));
+        assert_eq!(s.dimensions(), (2, 1));
+    }
+
+    #[test]
+    fn insert_and_delete_cols_shift_cells() {
+        let mut s = Sheet::new("x");
+        s.set_a1("A1", Cell::Number(1.0));
+        s.set_a1("B1", Cell::Number(2.0));
+        s.set_a1("C1", Cell::Number(3.0));
+        s.insert_cols(1, 2); // shift B,C right by 2
+        assert_eq!(s.value(0, 0), CellValue::Number(1.0));
+        assert_eq!(s.value(0, 3), CellValue::Number(2.0));
+        assert_eq!(s.value(0, 4), CellValue::Number(3.0));
+        s.delete_cols(1, 2); // undo
+        assert_eq!(s.value(0, 1), CellValue::Number(2.0));
+        assert_eq!(s.value(0, 2), CellValue::Number(3.0));
+    }
+
+    #[test]
+    fn delete_rows_drops_contained_merge() {
+        let mut s = Sheet::new("x");
+        s.merged.push(CellRange::parse_a1("A2:B3").unwrap()); // rows 1..=2
+        s.merged.push(CellRange::parse_a1("A6:B6").unwrap()); // row 5
+        s.delete_rows(1, 2); // removes rows 1,2 → first merge gone, second shifts up
+        assert_eq!(s.merged.len(), 1);
+        assert_eq!(s.merged[0].to_a1(), "A4:B4");
+    }
+
+    #[test]
+    fn clear_range_removes_cells_and_styles() {
+        let mut s = Sheet::new("x");
+        s.set_a1("A1", Cell::Number(1.0));
+        s.set_a1("B2", Cell::Number(2.0));
+        s.set_style(0, 0, 7);
+        s.clear_range(CellRange::parse_a1("A1:B2").unwrap());
+        assert_eq!(s.dimensions(), (0, 0));
+        assert!(s.style_at(0, 0).is_none());
     }
 
     #[test]

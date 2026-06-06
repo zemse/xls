@@ -49,13 +49,26 @@ cargo install --path .
 ## CLI
 
 ```sh
+# Read / inspect
 xls info report.xlsx                 # format, sheets, dimensions, date system
 xls get report.xlsx Sheet1!B2        # print a cell's displayed value
-xls set report.xlsx A1 '=SUM(B:B)'   # set a cell (formula/number/text), recalc, save
 xls eval data.csv '=AVERAGE(A1:A10)' # evaluate a formula against a file
+xls diff before.xlsx after.xlsx      # cell-by-cell diff (exit 1 on differences)
+
+# Write / mutate (each edits in place and saves)
+xls new book.xlsx                    # create an empty workbook
+xls set report.xlsx A1 '=SUM(B:B)'   # set a cell (formula/number/text), recalc, save
+xls clear report.xlsx A1:B10         # clear a range
+xls fill report.xlsx A1:A10 0        # set a whole range to one value
+xls copy report.xlsx A1:B3 D1        # copy a range to an anchor (move = copy+clear)
+xls insert-row report.xlsx 3 -n 2    # insert 2 blank rows before row 3
+xls delete-col report.xlsx C         # delete column C (letter or number)
+xls add-sheet report.xlsx Summary    # add / delete / rename sheets
+xls rename-sheet report.xlsx Sheet1 Data
+
+# Convert / import / interactive
 xls export old.xls --format xlsx     # convert between formats
 xls import data.csv --into book.xlsx # add a CSV as a sheet
-xls diff before.xlsx after.xlsx      # cell-by-cell diff (exit 1 on differences)
 xls open book.xlsx                    # launch the interactive TUI
 
 cat data.csv | xls eval - '=SUM(A:A)' # read CSV from stdin with `-`
