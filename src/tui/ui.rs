@@ -506,4 +506,28 @@ mod tests {
         assert_eq!(center("A", 5), "  A  ");
         assert_eq!(right_align("3", 4), "   3");
     }
+
+    // A full-frame render smoke test: editing must not panic and must register
+    // edit-field hit rects (formula bar + in-place editor).
+    #[test]
+    fn edit_mode_renders_in_place_editor() {
+        use crate::core::Workbook;
+        use crate::tui::app::{App, Mode};
+        use crate::tui::editor::Editor;
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = App::new(Workbook::new(), None);
+        app.mode = Mode::Edit;
+        let editor = Editor::new("=SUM(A1:A3)");
+
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        terminal.draw(|f| draw(f, &mut app, &editor)).unwrap();
+
+        // One rect for the formula bar, one for the in-place cell editor.
+        assert!(app.edit_rects.len() >= 2);
+        // The caret hit-test resolves inside a registered field.
+        let (x, y, _) = app.edit_rects[0];
+        assert_eq!(app.edit_caret_at(x, y), Some(0));
+    }
 }
