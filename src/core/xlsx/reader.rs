@@ -138,6 +138,9 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Workbook> {
         xf_to_interned.push(wb.styles.intern(st.clone()));
     }
 
+    // Table parts we pull into the model (so they aren't also kept opaque).
+    let mut consumed_tables: std::collections::HashSet<String> = std::collections::HashSet::new();
+
     // Parse each sheet.
     for sref in &wb_info.sheets {
         // Resolve relationship to a worksheet path.
@@ -153,9 +156,32 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Workbook> {
             wb.sheets.push(sheet);
             continue;
         };
-        let mut sheet = parse_worksheet(data, &shared_strings, &xf_to_interned)?;
+        let mut table_rids = Vec::new();
+        let mut sheet = parse_worksheet(data, &shared_strings, &xf_to_interned, &mut table_rids)?;
         sheet.name = sref.name.clone();
         sheet.visibility = sref.visibility;
+
+        // Resolve table parts via the worksheet's own relationships.
+        if !table_rids.is_empty() {
+            let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let file = path.rsplit_once('/').map(|(_, f)| f).unwrap_or(&path);
+            let rels_path = format!("{dir}/_rels/{file}.rels");
+            if let Some(rels_bytes) = parts.get(&rels_path) {
+                let sheet_rels = parse_rels(rels_bytes)?;
+                for rid in &table_rids {
+                    let Some(target) = sheet_rels.get(rid) else {
+                        continue;
+                    };
+                    let tpath = normalize_rel_path(dir, target);
+                    if let Some(tbytes) = parts.get(&tpath)
+                        && let Some(table) = super::tables::parse_table(tbytes)?
+                    {
+                        sheet.tables.push(table);
+                        consumed_tables.insert(tpath);
+                    }
+                }
+            }
+        }
         wb.sheets.push(sheet);
     }
 
@@ -170,6 +196,10 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Workbook> {
     // Preserve unknown parts opaquely.
     for (name, data) in &parts {
         if is_known_part(name) {
+            continue;
+        }
+        // Table parts are now modeled (and regenerated on write).
+        if consumed_tables.contains(name) {
             continue;
         }
         // Skip the workbook rels (we reconstruct on write) and content types.
@@ -192,7 +222,7 @@ fn read_zip<R: Read + Seek>(reader: R) -> Result<Workbook> {
 }
 
 /// Parse `xl/_rels/workbook.xml.rels` into rId -> Target.
-fn parse_rels(xml: &[u8]) -> Result<HashMap<String, String>> {
+pub(super) fn parse_rels(xml: &[u8]) -> Result<HashMap<String, String>> {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut map = HashMap::new();
@@ -216,12 +246,22 @@ fn parse_rels(xml: &[u8]) -> Result<HashMap<String, String>> {
 
 /// Normalize a relationship target into a zip part path. Targets are relative to
 /// `xl/` (the dir of workbook.xml). Handle leading `/` (absolute) too.
-fn normalize_part_path(target: &str) -> String {
+pub(super) fn normalize_part_path(target: &str) -> String {
+    normalize_rel_path("xl", target)
+}
+
+/// Resolve a relationship `target` against the directory `base_dir` of the part
+/// that owns the relationship, yielding a zip part path. Handles `/`-absolute,
+/// `./`, and `../` targets.
+pub(super) fn normalize_rel_path(base_dir: &str, target: &str) -> String {
     if let Some(stripped) = target.strip_prefix('/') {
         return stripped.to_string();
     }
-    // Relative to xl/
-    let mut base = vec!["xl"];
+    let mut base: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir.split('/').collect()
+    };
     for seg in target.split('/') {
         match seg {
             "" | "." => {}
@@ -234,19 +274,19 @@ fn normalize_part_path(target: &str) -> String {
     base.join("/")
 }
 
-struct SheetRef {
-    name: String,
-    rid: String,
-    visibility: Visibility,
+pub(super) struct SheetRef {
+    pub(super) name: String,
+    pub(super) rid: String,
+    pub(super) visibility: Visibility,
 }
 
-struct WorkbookInfo {
-    sheets: Vec<SheetRef>,
-    date_system: DateSystem,
-    defined_names: Vec<DefinedName>,
+pub(super) struct WorkbookInfo {
+    pub(super) sheets: Vec<SheetRef>,
+    pub(super) date_system: DateSystem,
+    pub(super) defined_names: Vec<DefinedName>,
 }
 
-fn parse_workbook(xml: &[u8]) -> Result<WorkbookInfo> {
+pub(super) fn parse_workbook(xml: &[u8]) -> Result<WorkbookInfo> {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
 
@@ -326,7 +366,14 @@ fn parse_workbook(xml: &[u8]) -> Result<WorkbookInfo> {
     })
 }
 
-fn parse_worksheet(xml: &[u8], shared: &[String], xf_to_interned: &[u32]) -> Result<Sheet> {
+/// Parse a worksheet part. Any `<tablePart r:id="…"/>` relationship ids are
+/// pushed into `table_rids` for the caller to resolve against the sheet rels.
+fn parse_worksheet(
+    xml: &[u8],
+    shared: &[String],
+    xf_to_interned: &[u32],
+    table_rids: &mut Vec<String>,
+) -> Result<Sheet> {
     let mut reader = Reader::from_reader(xml);
     reader.config_mut().trim_text(false);
 
@@ -425,6 +472,11 @@ fn parse_worksheet(xml: &[u8], shared: &[String], xf_to_interned: &[u32]) -> Res
                         }
                     }
                     "pane" => parse_pane(&e, &mut sheet),
+                    "tablePart" => {
+                        if let Some(rid) = attr(&e, "id") {
+                            table_rids.push(rid);
+                        }
+                    }
                     "dimension" => {}
                     _ => {}
                 }
@@ -473,7 +525,10 @@ fn parse_worksheet(xml: &[u8], shared: &[String], xf_to_interned: &[u32]) -> Res
     Ok(sheet)
 }
 
-fn parse_cell_ref(e: &quick_xml::events::BytesStart, fallback_row: u32) -> Option<(u32, u32)> {
+pub(super) fn parse_cell_ref(
+    e: &quick_xml::events::BytesStart,
+    fallback_row: u32,
+) -> Option<(u32, u32)> {
     match attr(e, "r") {
         Some(r) => {
             let a = CellAddress::parse_a1(&r)?;
@@ -522,7 +577,7 @@ fn parse_pane(e: &quick_xml::events::BytesStart, sheet: &mut Sheet) {
     };
 }
 
-fn build_cell(
+pub(super) fn build_cell(
     t: &str,
     v: &str,
     f: &str,

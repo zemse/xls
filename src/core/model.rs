@@ -121,6 +121,67 @@ pub struct Spill {
     pub values: Vec<CellValue>,
 }
 
+/// An Excel **table** object (the feature Excel calls a "Table" / ListObject): a
+/// named, structured range with a header row and typed columns. Tables live on a
+/// sheet and can be referenced from formulas with structured references like
+/// `Sales[Amount]`.
+#[derive(Debug, Clone)]
+pub struct Table {
+    /// The table's identifier (used in structured references).
+    pub name: String,
+    /// Display name shown in Excel (usually identical to `name`).
+    pub display_name: String,
+    /// Full range *including* the header and any totals row, sheet-relative.
+    pub range: CellRange,
+    /// Column header names, left to right.
+    pub columns: Vec<String>,
+    /// Number of header rows (0 or 1).
+    pub header_rows: u32,
+    /// Number of totals rows (0 or 1).
+    pub totals_rows: u32,
+    /// Numeric table id from the source file (0 = assign on write).
+    pub id: u32,
+    /// Original `<table>` XML, preserved verbatim so attributes we don't model
+    /// (style, autofilter, calculated columns) round-trip losslessly. Empty for
+    /// tables created in-memory — then the writer synthesizes minimal XML.
+    pub raw_xml: Vec<u8>,
+}
+
+impl Table {
+    /// The data-body range: the table range minus its header and totals rows.
+    /// Returns `None` if the table has no body rows.
+    pub fn data_range(&self) -> Option<CellRange> {
+        let top = self.range.start.row + self.header_rows;
+        let bottom = self.range.end.row.checked_sub(self.totals_rows)?;
+        if top > bottom {
+            return None;
+        }
+        Some(CellRange::new(
+            CellAddress::new(top, self.range.start.col),
+            CellAddress::new(bottom, self.range.end.col),
+        ))
+    }
+
+    /// The 0-based offset of a column (case-insensitive) within the table.
+    pub fn column_index(&self, name: &str) -> Option<u32> {
+        self.columns
+            .iter()
+            .position(|c| c.eq_ignore_ascii_case(name))
+            .map(|i| i as u32)
+    }
+
+    /// The data-body range of a single column (case-insensitive header match).
+    pub fn column_range(&self, name: &str) -> Option<CellRange> {
+        let off = self.column_index(name)?;
+        let body = self.data_range()?;
+        let col = self.range.start.col + off;
+        Some(CellRange::new(
+            CellAddress::new(body.start.row, col),
+            CellAddress::new(body.end.row, col),
+        ))
+    }
+}
+
 /// One worksheet.
 #[derive(Debug, Clone)]
 pub struct Sheet {
@@ -139,6 +200,8 @@ pub struct Sheet {
     pub default_row_height: f64,
     /// Sheet-scoped opaque parts (drawings, etc.).
     pub opaque: Vec<OpaquePart>,
+    /// Excel table objects defined on this sheet.
+    pub tables: Vec<Table>,
     /// Live dynamic-array spill regions, keyed by anchor cell. Derived state,
     /// rebuilt by recalc; not saved.
     pub spills: BTreeMap<(u32, u32), Spill>,
@@ -158,6 +221,7 @@ impl Sheet {
             default_col_width: 8.43,
             default_row_height: 15.0,
             opaque: Vec::new(),
+            tables: Vec::new(),
             spills: BTreeMap::new(),
         }
     }
@@ -292,6 +356,14 @@ impl Sheet {
                 m.end.row += count;
             }
         }
+        for t in &mut self.tables {
+            if t.range.start.row >= at {
+                t.range.start.row += count;
+            }
+            if t.range.end.row >= at {
+                t.range.end.row += count;
+            }
+        }
     }
 
     /// Delete `count` rows starting at `at`, shifting rows below upward.
@@ -311,6 +383,7 @@ impl Sheet {
             _ => Some(r),
         });
         shrink_merged(&mut self.merged, at, count, true);
+        shrink_tables(&mut self.tables, at, count, true);
     }
 
     /// Insert `count` blank columns at `at`, shifting columns `>= at` rightward.
@@ -328,6 +401,14 @@ impl Sheet {
             }
             if m.end.col >= at {
                 m.end.col += count;
+            }
+        }
+        for t in &mut self.tables {
+            if t.range.start.col >= at {
+                t.range.start.col += count;
+            }
+            if t.range.end.col >= at {
+                t.range.end.col += count;
             }
         }
     }
@@ -350,6 +431,7 @@ impl Sheet {
             _ => Some(c),
         });
         shrink_merged(&mut self.merged, at, count, false);
+        shrink_tables(&mut self.tables, at, count, false);
     }
 
     /// Rebuild the cell + style maps through a coordinate transform (`None`
@@ -407,6 +489,78 @@ fn shrink_merged(merged: &mut Vec<CellRange>, at: u32, count: u32, is_row: bool)
             (&mut m.start.col, &mut m.end.col)
         };
         // Drop a merge entirely contained in the deleted band.
+        if *s >= at && *e < end {
+            return false;
+        }
+        *s = adjust(*s);
+        *e = adjust(*e);
+        *e >= *s
+    });
+}
+
+/// Which part of a table a structured reference selects.
+enum TableArea {
+    All,
+    Data,
+    Headers,
+    Totals,
+}
+
+/// Parse a `#`-area selector (`#All`, `#Data`, `#Headers`, `#Totals`).
+fn parse_table_area(sel: &str) -> Option<TableArea> {
+    match sel.trim() {
+        s if s.eq_ignore_ascii_case("#All") => Some(TableArea::All),
+        s if s.eq_ignore_ascii_case("#Data") => Some(TableArea::Data),
+        s if s.eq_ignore_ascii_case("#Headers") => Some(TableArea::Headers),
+        s if s.eq_ignore_ascii_case("#Totals") => Some(TableArea::Totals),
+        _ => None,
+    }
+}
+
+/// The header row range of a table (`None` if it has no header).
+fn table_header_range(t: &Table) -> Option<CellRange> {
+    if t.header_rows == 0 {
+        return None;
+    }
+    Some(CellRange::new(
+        CellAddress::new(t.range.start.row, t.range.start.col),
+        CellAddress::new(t.range.start.row + t.header_rows - 1, t.range.end.col),
+    ))
+}
+
+/// The totals row range of a table (`None` if it has no totals row).
+fn table_totals_range(t: &Table) -> Option<CellRange> {
+    if t.totals_rows == 0 {
+        return None;
+    }
+    let top = t.range.end.row.checked_sub(t.totals_rows - 1)?;
+    Some(CellRange::new(
+        CellAddress::new(top, t.range.start.col),
+        CellAddress::new(t.range.end.row, t.range.end.col),
+    ))
+}
+
+/// Adjust table ranges for a row/column deletion, mirroring [`shrink_merged`].
+/// A table fully inside the deleted band is dropped; otherwise its range is
+/// clamped/shifted. (Column names are left as-is — a known limitation when
+/// deleting columns through the middle of a table.)
+fn shrink_tables(tables: &mut Vec<Table>, at: u32, count: u32, is_row: bool) {
+    let end = at.saturating_add(count);
+    let adjust = |v: u32| -> u32 {
+        if v >= end {
+            v - count
+        } else if v >= at {
+            at.saturating_sub(1)
+        } else {
+            v
+        }
+    };
+    tables.retain_mut(|t| {
+        let (s, e) = if is_row {
+            (&mut t.range.start.row, &mut t.range.end.row)
+        } else {
+            (&mut t.range.start.col, &mut t.range.end.col)
+        };
         if *s >= at && *e < end {
             return false;
         }
@@ -500,6 +654,83 @@ impl Workbook {
         self.sheets
             .iter()
             .position(|s| s.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Resolve a structured table reference to its `(sheet index, range)`.
+    ///
+    /// Supports the common forms: a bare `Table` (→ data body), `Table[Column]`,
+    /// `Table[#All]`/`[#Data]`/`[#Headers]`/`[#Totals]`, and the combined
+    /// `Table[[#Data],[Column]]`. The `[@...]` this-row form is not supported.
+    pub fn resolve_structured(&self, raw: &str) -> Option<(usize, CellRange)> {
+        let raw = raw.trim();
+        let (name, spec) = match raw.find('[') {
+            Some(open) => {
+                let close = raw.rfind(']')?;
+                (raw[..open].trim(), Some(raw[open + 1..close].trim()))
+            }
+            None => (raw, None),
+        };
+        let (sidx, table) = self.table_by_name(name)?;
+
+        let Some(spec) = spec else {
+            return table.data_range().map(|r| (sidx, r));
+        };
+
+        // Collect selectors (an `#`-area and/or a column name).
+        let mut selectors: Vec<&str> = Vec::new();
+        if spec.contains('[') {
+            // Multiple bracketed selectors, e.g. `[#Data],[Amount]`.
+            let mut rest = spec;
+            while let Some(o) = rest.find('[') {
+                let c = rest[o..].find(']')? + o;
+                selectors.push(rest[o + 1..c].trim());
+                rest = &rest[c + 1..];
+            }
+        } else {
+            selectors.push(spec);
+        }
+
+        let mut area = TableArea::Data;
+        let mut column: Option<&str> = None;
+        for sel in selectors {
+            if let Some(a) = parse_table_area(sel) {
+                area = a;
+            } else if !sel.is_empty() {
+                column = Some(sel);
+            }
+        }
+
+        let base = match area {
+            TableArea::All => table.range,
+            TableArea::Data => table.data_range()?,
+            TableArea::Headers => table_header_range(table)?,
+            TableArea::Totals => table_totals_range(table)?,
+        };
+        let range = match column {
+            Some(col) => {
+                let off = table.column_index(col)?;
+                let c = table.range.start.col + off;
+                CellRange::new(
+                    CellAddress::new(base.start.row, c),
+                    CellAddress::new(base.end.row, c),
+                )
+            }
+            None => base,
+        };
+        Some((sidx, range))
+    }
+
+    /// Find a table by name (or display name), case-insensitive, across all
+    /// sheets. Returns the owning sheet index and the table.
+    pub fn table_by_name(&self, name: &str) -> Option<(usize, &Table)> {
+        for (i, s) in self.sheets.iter().enumerate() {
+            if let Some(t) = s.tables.iter().find(|t| {
+                t.name.eq_ignore_ascii_case(name) || t.display_name.eq_ignore_ascii_case(name)
+            }) {
+                return Some((i, t));
+            }
+        }
+        None
     }
 
     pub fn sheet_mut(&mut self, idx: usize) -> Option<&mut Sheet> {
@@ -622,6 +853,35 @@ mod tests {
         s.clear_range(CellRange::parse_a1("A1:B2").unwrap());
         assert_eq!(s.dimensions(), (0, 0));
         assert!(s.style_at(0, 0).is_none());
+    }
+
+    #[test]
+    fn resolve_structured_refs() {
+        let mut wb = Workbook::new();
+        {
+            let s = wb.sheet_mut(0).unwrap();
+            s.set_a1("A1", Cell::Text("Name".into()));
+            s.set_a1("B1", Cell::Text("Amount".into()));
+            s.tables.push(Table {
+                name: "Sales".into(),
+                display_name: "Sales".into(),
+                range: CellRange::parse_a1("A1:B4").unwrap(),
+                columns: vec!["Name".into(), "Amount".into()],
+                header_rows: 1,
+                totals_rows: 0,
+                id: 1,
+                raw_xml: Vec::new(),
+            });
+        }
+        let r = |raw: &str| wb.resolve_structured(raw).map(|(i, rng)| (i, rng.to_a1()));
+        assert_eq!(r("Sales"), Some((0, "A2:B4".into()))); // data body
+        assert_eq!(r("Sales[Amount]"), Some((0, "B2:B4".into())));
+        assert_eq!(r("Sales[#All]"), Some((0, "A1:B4".into())));
+        assert_eq!(r("Sales[#Headers]"), Some((0, "A1:B1".into())));
+        assert_eq!(r("Sales[[#Data],[Amount]]"), Some((0, "B2:B4".into())));
+        assert_eq!(r("Sales[#Headers]"), Some((0, "A1:B1".into())));
+        assert_eq!(r("Nope[X]"), None);
+        assert_eq!(r("Sales[Missing]"), None);
     }
 
     #[test]

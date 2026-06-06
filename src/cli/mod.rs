@@ -1,6 +1,7 @@
 //! Command-line front-end (clap derive). All subcommands live here.
 
 mod render;
+mod stream;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -146,6 +147,11 @@ enum Command {
         /// Output path (`-` for stdout; derived from input stem if omitted).
         #[arg(long, short = 'o')]
         out: Option<PathBuf>,
+        /// Stream rows without loading the whole workbook (memory-bounded; for
+        /// huge .xlsx/.csv files). Supports csv/tsv/jsonl; uses cached formula
+        /// values (no recalculation). Other formats fall back to in-memory.
+        #[arg(long)]
+        stream: bool,
         #[command(flatten)]
         read: RawArgs,
     },
@@ -530,6 +536,81 @@ enum Command {
         #[arg(long, short = 's')]
         sheet: Option<String>,
     },
+
+    /// Manage defined names (named ranges): list / add / rm.
+    Name {
+        #[command(subcommand)]
+        action: NameAction,
+    },
+
+    /// Manage Excel table objects: list / add / rm.
+    Table {
+        #[command(subcommand)]
+        action: TableAction,
+    },
+}
+
+/// Subcommands for `name` (defined names / named ranges).
+#[derive(Subcommand)]
+enum NameAction {
+    /// List defined names.
+    List {
+        /// Path to the spreadsheet.
+        file: String,
+    },
+    /// Add or replace a defined name (e.g. `Sales` → `Sheet1!$A$1:$B$9`).
+    Add {
+        /// Path to the spreadsheet.
+        file: String,
+        /// The name to define.
+        name: String,
+        /// What it refers to (e.g. `Sheet1!$A$1:$B$9`).
+        refers_to: String,
+        /// Scope the name to one sheet (defaults to workbook scope).
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+    /// Remove a defined name.
+    Rm {
+        /// Path to the spreadsheet.
+        file: String,
+        /// The name to remove.
+        name: String,
+    },
+}
+
+/// Subcommands for `table` (Excel table objects).
+#[derive(Subcommand)]
+enum TableAction {
+    /// List tables.
+    List {
+        /// Path to the spreadsheet.
+        file: String,
+    },
+    /// Create a table over a range. The first row is used as headers unless
+    /// `--no-header` is given (then headers are auto-named `Column1`, …).
+    Add {
+        /// Path to the spreadsheet.
+        file: String,
+        /// The range, e.g. `A1:C20`.
+        range: String,
+        /// Table name (defaults to `Table1`, `Table2`, …).
+        #[arg(long)]
+        name: Option<String>,
+        /// Sheet the range is on (defaults to the active sheet).
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+        /// Treat the range as data only (no header row).
+        #[arg(long)]
+        no_header: bool,
+    },
+    /// Remove a table by name.
+    Rm {
+        /// Path to the spreadsheet.
+        file: String,
+        /// The table name to remove.
+        name: String,
+    },
 }
 
 /// Value-shaping flags shared by all headless reads (no output format — that
@@ -736,8 +817,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             format,
             sheet,
             out,
+            stream,
             read,
         }) => {
+            // Streaming path: only when requested and viable; otherwise it
+            // returns false and we fall through to the in-memory exporter.
+            if stream && cmd_export_stream(&file, format, sheet.as_deref(), out.as_deref(), &read)?
+            {
+                return Ok(ExitCode::SUCCESS);
+            }
             let wb = open_file_or_stdin(&file, password)?;
             cmd_export(&wb, &file, format, sheet.as_deref(), out.as_deref(), &read)?;
             Ok(ExitCode::SUCCESS)
@@ -1055,6 +1143,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
 
+        // ── name (defined names) ───────────────────────────────────────────────
+        Some(Command::Name { action }) => cmd_name(action, password, &save),
+
+        // ── table (table objects) ──────────────────────────────────────────────
+        Some(Command::Table { action }) => cmd_table(action, password, &save),
+
         // ── no subcommand ────────────────────────────────────────────────────
         None => {
             #[cfg(feature = "tui")]
@@ -1179,6 +1273,193 @@ pub fn cmd_info(wb: &Workbook, file: &str) {
     if let Some(author) = &wb.metadata.author {
         println!("Author:      {author}");
     }
+    if !wb.defined_names.is_empty() {
+        println!("Named ranges:");
+        for dn in &wb.defined_names {
+            let scope = match dn.scope {
+                Some(i) => wb
+                    .sheets
+                    .get(i)
+                    .map(|s| s.name.as_str())
+                    .unwrap_or("?")
+                    .to_string(),
+                None => "workbook".to_string(),
+            };
+            println!("  - {} = {} [{}]", dn.name, dn.refers_to, scope);
+        }
+    }
+    let total_tables: usize = wb.sheets.iter().map(|s| s.tables.len()).sum();
+    if total_tables > 0 {
+        println!("Tables:");
+        for sheet in &wb.sheets {
+            for t in &sheet.tables {
+                println!(
+                    "  - {} ({}!{}) cols: {}",
+                    t.name,
+                    sheet.name,
+                    t.range.to_a1(),
+                    t.columns.join(", ")
+                );
+            }
+        }
+    }
+}
+
+/// Handle the `name` subcommand (defined names / named ranges).
+fn cmd_name(
+    action: NameAction,
+    password: Option<&str>,
+    save: &SaveOpts,
+) -> anyhow::Result<ExitCode> {
+    match action {
+        NameAction::List { file } => {
+            let wb = open_file_or_stdin(&file, password)?;
+            if wb.defined_names.is_empty() {
+                eprintln!("(no defined names)");
+            }
+            for dn in &wb.defined_names {
+                let scope = match dn.scope {
+                    Some(i) => wb.sheets.get(i).map(|s| s.name.as_str()).unwrap_or("?"),
+                    None => "workbook",
+                };
+                println!("{}\t{}\t{}", dn.name, dn.refers_to, scope);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        NameAction::Add {
+            file,
+            name,
+            refers_to,
+            sheet,
+        } => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let scope = match sheet.as_deref() {
+                Some(s) => Some(resolve_sheet_idx(&wb, Some(s))?),
+                None => None,
+            };
+            // Replace any existing name with the same identifier + scope.
+            wb.defined_names
+                .retain(|d| !(d.name.eq_ignore_ascii_case(&name) && d.scope == scope));
+            wb.defined_names.push(core::model::DefinedName {
+                name: name.clone(),
+                refers_to,
+                scope,
+                hidden: false,
+            });
+            save_with_opts(&wb, &file, password, save)?;
+            eprintln!("defined name '{name}' set");
+            Ok(ExitCode::SUCCESS)
+        }
+        NameAction::Rm { file, name } => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let before = wb.defined_names.len();
+            wb.defined_names
+                .retain(|d| !d.name.eq_ignore_ascii_case(&name));
+            if wb.defined_names.len() == before {
+                anyhow::bail!("no defined name '{name}'");
+            }
+            save_with_opts(&wb, &file, password, save)?;
+            eprintln!("defined name '{name}' removed");
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Handle the `table` subcommand (Excel table objects).
+fn cmd_table(
+    action: TableAction,
+    password: Option<&str>,
+    save: &SaveOpts,
+) -> anyhow::Result<ExitCode> {
+    match action {
+        TableAction::List { file } => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let mut any = false;
+            for sheet in &wb.sheets {
+                for t in &sheet.tables {
+                    any = true;
+                    println!(
+                        "{}\t{}!{}\t{}",
+                        t.name,
+                        sheet.name,
+                        t.range.to_a1(),
+                        t.columns.join(", ")
+                    );
+                }
+            }
+            if !any {
+                eprintln!("(no tables)");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        TableAction::Add {
+            file,
+            range,
+            name,
+            sheet,
+            no_header,
+        } => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let sheet_idx = resolve_sheet_idx(&wb, sheet.as_deref())?;
+            let cr = parse_range(&wb, &range)?;
+            let table_name = match name {
+                Some(n) => n,
+                None => {
+                    let n: usize = wb.sheets.iter().map(|s| s.tables.len()).sum::<usize>() + 1;
+                    format!("Table{n}")
+                }
+            };
+            if wb.table_by_name(&table_name).is_some() {
+                anyhow::bail!("a table named '{table_name}' already exists");
+            }
+            // Column names: from the header row, else auto-named.
+            let header_rows = if no_header { 0 } else { 1 };
+            let ncols = cr.cols();
+            let columns: Vec<String> = (0..ncols)
+                .map(|i| {
+                    let col = cr.start.col + i;
+                    if no_header {
+                        format!("Column{}", i + 1)
+                    } else {
+                        let s = wb.display_cell(sheet_idx, cr.start.row, col);
+                        if s.is_empty() {
+                            format!("Column{}", i + 1)
+                        } else {
+                            s
+                        }
+                    }
+                })
+                .collect();
+            wb.sheets[sheet_idx].tables.push(core::model::Table {
+                name: table_name.clone(),
+                display_name: table_name.clone(),
+                range: cr,
+                columns,
+                header_rows,
+                totals_rows: 0,
+                id: 0,
+                raw_xml: Vec::new(),
+            });
+            save_with_opts(&wb, &file, password, save)?;
+            eprintln!("table '{table_name}' created over {}", cr.to_a1());
+            Ok(ExitCode::SUCCESS)
+        }
+        TableAction::Rm { file, name } => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let mut removed = false;
+            for sheet in &mut wb.sheets {
+                let before = sheet.tables.len();
+                sheet.tables.retain(|t| !t.name.eq_ignore_ascii_case(&name));
+                removed |= sheet.tables.len() != before;
+            }
+            if !removed {
+                anyhow::bail!("no table named '{name}'");
+            }
+            save_with_opts(&wb, &file, password, save)?;
+            eprintln!("table '{name}' removed");
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 /// Return the displayed value of a cell.  Testable without I/O.
@@ -1268,11 +1549,37 @@ pub fn cmd_eval(
 /// Read a cell or range to a string in the requested format.  A bare single
 /// cell with default options prints just its value (back-compatible).
 pub fn cmd_read(wb: &Workbook, reference: &str, opts: &render::ReadOpts) -> anyhow::Result<String> {
-    let (sheet_idx, a1) = split_sheet_cell(wb, reference);
+    let (sheet_idx, range) = resolve_reference(wb, reference)?;
+    Ok(render::render_range(wb, sheet_idx, range, opts))
+}
+
+/// Resolve a read reference that may be a plain `[Sheet!]A1[:B2]`, a defined
+/// name, a table name, or a structured table reference (`Sales[Amount]`).
+fn resolve_reference(wb: &Workbook, reference: &str) -> anyhow::Result<(usize, core::CellRange)> {
+    let trimmed = reference.trim();
+    // Table name or structured reference (`Sales`, `Sales[Amount]`, `Sales[#All]`).
+    if let Some((idx, range)) = wb.resolve_structured(trimmed) {
+        return Ok((idx, range));
+    }
+    // Defined name (workbook scope, case-insensitive).
+    if let Some(def) = wb
+        .defined_names
+        .iter()
+        .find(|d| d.name.eq_ignore_ascii_case(trimmed))
+    {
+        let refers = def.refers_to.trim();
+        let refers = refers.strip_prefix('=').unwrap_or(refers);
+        let (idx, a1) = split_sheet_cell(wb, refers);
+        if let Some(range) = core::CellRange::parse_a1(a1) {
+            return Ok((idx, range));
+        }
+    }
+    // Plain [Sheet!]A1[:B2].
+    let (idx, a1) = split_sheet_cell(wb, trimmed);
     let range = core::CellRange::parse_a1(a1)
         .or_else(|| core::CellAddress::parse_a1(a1).map(core::CellRange::single))
-        .ok_or_else(|| anyhow::anyhow!("invalid cell or range: {a1}"))?;
-    Ok(render::render_range(wb, sheet_idx, range, opts))
+        .ok_or_else(|| anyhow::anyhow!("invalid cell, range, name, or table: {reference}"))?;
+    Ok((idx, range))
 }
 
 /// Export a workbook (or one sheet) to a new format.
@@ -1333,6 +1640,71 @@ fn cmd_export(
     core::save_path(&wb_to_write, &out_path)?;
     eprintln!("Exported to {}", out_path.display());
     Ok(())
+}
+
+/// Streaming export for huge files. Returns `Ok(true)` when it handled the
+/// export, `Ok(false)` (after a stderr note) when the format/input is not
+/// streamable and the caller should fall back to the in-memory path.
+fn cmd_export_stream(
+    file: &str,
+    format: ExportFormat,
+    sheet: Option<&str>,
+    out: Option<&Path>,
+    read: &RawArgs,
+) -> anyhow::Result<bool> {
+    use std::io::{BufWriter, Write};
+
+    // Only text row-formats stream; xlsx/xls and table/json/md do not.
+    let Some(out_format) = format.as_out_format() else {
+        eprintln!(
+            "note: --stream does not apply to {} output; reading normally",
+            format.extension()
+        );
+        return Ok(false);
+    };
+    if !stream::format_is_streamable(out_format) {
+        eprintln!(
+            "note: --stream supports csv/tsv/jsonl only; {} reads normally",
+            format.extension()
+        );
+        return Ok(false);
+    }
+    // Only on-disk xlsx/csv can be streamed.
+    if file == "-" || !core::stream::is_streamable(Path::new(file)) {
+        eprintln!("note: input is not streamable; reading normally");
+        return Ok(false);
+    }
+
+    let opts = read.to_opts(out_format);
+    let to_stdout = matches!(out, Some(p) if p.as_os_str() == "-");
+    let out_path = if to_stdout {
+        None
+    } else {
+        Some(derive_out_path(out, file, format))
+    };
+
+    let writer: Box<dyn Write> = match &out_path {
+        Some(p) => Box::new(BufWriter::new(std::fs::File::create(p)?)),
+        None => Box::new(BufWriter::new(std::io::stdout().lock())),
+    };
+
+    let src = Path::new(file);
+    match out_format {
+        render::OutFormat::Csv | render::OutFormat::Tsv => {
+            let mut sink = stream::CsvSink::new(writer, opts);
+            core::stream::stream_path(src, sheet, &mut sink)?;
+        }
+        render::OutFormat::Jsonl => {
+            let mut sink = stream::JsonlSink::new(writer, opts);
+            core::stream::stream_path(src, sheet, &mut sink)?;
+        }
+        _ => unreachable!("format_is_streamable gates the formats above"),
+    }
+
+    if let Some(p) = &out_path {
+        eprintln!("Exported to {} (streamed)", p.display());
+    }
+    Ok(true)
 }
 
 /// Resolve the output path: explicit `out`, else `<input-stem>.<ext>`.

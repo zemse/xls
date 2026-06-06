@@ -7,7 +7,8 @@ artifact — features keep `core` free of UI deps).
 ## Layout
 - `src/core/` — data model, formula engine, file I/O. Always compiled, no UI deps.
   - `model.rs` Workbook/Sheet/Cell · `addr.rs` A1/R1C1 · `dates.rs` · `numfmt.rs`
-  - `styles.rs` · `value.rs` CellValue · `csv.rs` · `xlsx/` · `xls/`
+  - `styles.rs` · `value.rs` CellValue · `csv.rs` · `stream.rs` (memory-bounded
+    row reader) · `xlsx/` (incl. `tables.rs` table objects) · `xls/`
   - `formula/` — `ast` `parse` `value`(Value) `coerce` `context`(Context trait)
     `eval`(Evaluator) `engine`(Engine recalc) `functions/`(registry + categories)
 - `src/cli/` — clap front-end (feature `cli`).

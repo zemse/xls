@@ -204,9 +204,32 @@ fn lex(input: &str) -> Result<Vec<Spanned>, String> {
                 while i < chars.len() && is_ref_char(chars[i]) {
                     i += 1;
                 }
-                let word: String = chars[start..i].iter().collect();
-                // Sheet qualifier?  word! ...   or  word:word2! ... (3D)
-                if chars.get(i) == Some(&'!') {
+                let mut word: String = chars[start..i].iter().collect();
+                // Structured (table) reference?  Table[...]  — absorb the
+                // balanced `[...]` so it lexes as one identifier the evaluator
+                // resolves against the workbook's tables (e.g. `Sales[Amount]`).
+                if chars.get(i) == Some(&'[') {
+                    let mut depth = 0usize;
+                    while i < chars.len() {
+                        let ch = chars[i];
+                        word.push(ch);
+                        i += 1;
+                        match ch {
+                            '[' => depth += 1,
+                            ']' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if depth != 0 {
+                        return Err("unterminated structured reference".into());
+                    }
+                    Tok::Ident(word)
+                } else if chars.get(i) == Some(&'!') {
                     i += 1; // consume !
                     let body = read_ref_body(&chars, &mut i);
                     Tok::QRef {

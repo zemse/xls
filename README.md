@@ -96,9 +96,17 @@ xls set report.xlsx A1 x --dry-run   # print the diff, write nothing
 xls set report.xlsx A1 x --backup    # write report.xlsx.bak first
 xls set report.xlsx A1 x --output copy.xlsx        # write a copy, leave the input
 
+# Named ranges & Excel tables
+xls table add report.xlsx A1:C20 --name Sales      # define a table over a range
+xls get report.xlsx 'Sales[Amount]' --format csv   # read a table column
+xls eval report.xlsx '=SUM(Sales[Amount])'         # structured references in formulas
+xls name add report.xlsx TaxRate 'Sheet1!$E$1'     # define a named range
+xls info report.xlsx                               # lists named ranges + tables
+
 # Convert / import / interactive
 xls export old.xls --format xlsx     # convert between formats
 xls export report.xlsx -f csv -o -   # stream a text format to stdout
+xls export huge.xlsx -f csv -o out.csv --stream    # memory-bounded export of huge files
 xls import data.csv --into book.xlsx # add a CSV as a sheet
 xls open book.xlsx                    # launch the interactive TUI
 
@@ -206,7 +214,7 @@ external data, a host app, or a cube/OLAP connection (`WEBSERVICE`,
 
 | Format | Read | Write | Notes |
 |--------|:----:|:-----:|-------|
-| XLSX (OOXML) | ✅ | ✅ | styles, shared strings, formulas, merges, frozen panes; opaque parts preserved |
+| XLSX (OOXML) | ✅ | ✅ | styles, shared strings, formulas, merges, frozen panes, named ranges, tables; opaque parts preserved; streaming reads for huge files |
 | XLS (BIFF8) | ✅ | ✅ | the only pure-Rust BIFF8 **writer**; formulas stored as cached values |
 | CSV / TSV | ✅ | ✅ | delimiter auto-detection, BOM handling, `encoding_rs` transcoding, type inference |
 

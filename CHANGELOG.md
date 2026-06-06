@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+#### Streaming reads (huge files)
+- `export --stream` streams a sheet row-by-row to `csv`/`tsv`/`jsonl` without
+  loading the whole workbook into memory — for `.xlsx`/`.csv` inputs too large to
+  fit comfortably in RAM. Output is identical to the in-memory path (a 100k-row
+  export used ~3.5× less peak memory in testing). Uses cached formula values (no
+  recalculation); other formats/inputs transparently fall back to the in-memory
+  exporter. Backed by a new `core::stream` API (`RowSink`/`stream_path`).
+
+#### Named ranges & Excel tables
+- **Excel table objects** (`ListObject`s) now read + write with a lossless
+  round-trip: the `<table>` part, worksheet `<tableParts>`, sheet relationships,
+  and content-type overrides are all modeled and regenerated. Original table XML
+  is preserved verbatim so styles/autofilter/calculated columns survive.
+- **Structured references** in formulas: `Sales[Amount]`, `Sales[#All]`,
+  `Sales[#Headers]`, `Sales[[#Data],[Amount]]`, and a bare `Sales` (→ data body).
+  (The `[@…]` this-row form is not supported.)
+- `table add|list|rm` — create a table over a range (headers from the first row,
+  or `--no-header`), list tables, or remove one.
+- `name add|list|rm` — manage defined names (named ranges) from the CLI.
+- `get` resolves a defined name, a table name, or a structured reference in place
+  of an A1 range; `info` lists named ranges and tables.
+
 #### Headless reads (agent pipelines)
 - `get` accepts a **range** (e.g. `A1:J200`), not just a single cell, with
   `--format table|csv|tsv|json|jsonl|md`. A bare single cell with default

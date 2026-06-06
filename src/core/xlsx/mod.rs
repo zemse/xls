@@ -9,11 +9,14 @@ use crate::core::model::Workbook;
 mod crypto;
 mod reader;
 mod shared_strings;
+mod stream;
 mod styles;
+mod tables;
 mod writer;
 mod xmlutil;
 
 pub use reader::{read, read_with_password};
+pub use stream::stream;
 pub use writer::write;
 
 /// Read an XLSX workbook from a path.

@@ -75,6 +75,53 @@ mod integration_tests {
     }
 
     #[test]
+    fn structured_table_references() {
+        use crate::core::addr::CellRange;
+        use crate::core::model::Table;
+        let mut wb = Workbook::new();
+        {
+            let s = wb.sheet_mut(0).unwrap();
+            s.set_a1("A1", Cell::Text("Name".into()));
+            s.set_a1("B1", Cell::Text("Amount".into()));
+            s.set_a1("A2", Cell::Text("foo".into()));
+            s.set_a1("B2", Cell::Number(10.0));
+            s.set_a1("A3", Cell::Text("bar".into()));
+            s.set_a1("B3", Cell::Number(20.0));
+            s.set_a1("A4", Cell::Text("baz".into()));
+            s.set_a1("B4", Cell::Number(30.0));
+            s.tables.push(Table {
+                name: "Sales".into(),
+                display_name: "Sales".into(),
+                range: CellRange::parse_a1("A1:B4").unwrap(),
+                columns: vec!["Name".into(), "Amount".into()],
+                header_rows: 1,
+                totals_rows: 0,
+                id: 1,
+                raw_xml: Vec::new(),
+            });
+        }
+        let mut eng = Engine::new();
+        let at = CellRef {
+            sheet: 0,
+            row: 0,
+            col: 0,
+        };
+        assert_eq!(
+            eng.eval_formula(&wb, at, "=SUM(Sales[Amount])"),
+            Value::Number(60.0)
+        );
+        assert_eq!(
+            eng.eval_formula(&wb, at, "=COUNTA(Sales[Name])"),
+            Value::Number(3.0)
+        );
+        // Bare table name → data body (4 data cells across 2 cols, 3 rows).
+        assert_eq!(
+            eng.eval_formula(&wb, at, "=SUM(Sales)"),
+            Value::Number(60.0)
+        );
+    }
+
+    #[test]
     fn refs_and_recalc() {
         let mut wb = Workbook::new();
         let s = wb.sheet_mut(0).unwrap();

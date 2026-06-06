@@ -1,9 +1,11 @@
 //! XLSX (OOXML SpreadsheetML) writer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Seek, Write};
 
+use quick_xml::Reader;
+use quick_xml::events::Event;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -14,7 +16,140 @@ use crate::core::model::{Cell, Sheet, Visibility, Workbook};
 use crate::core::value::CellValue;
 
 use super::styles::write_styles;
-use super::xmlutil::{needs_preserve, xml_escape};
+use super::tables::build_table_xml;
+use super::xmlutil::{attr, local_name, needs_preserve, xml_escape};
+
+const TABLE_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/table";
+
+/// Everything needed to emit the workbook's table objects: regenerated table
+/// parts, sheet rels, the per-sheet `<tableParts>` relationship ids, and the
+/// set of opaque parts those regenerated files supersede.
+#[derive(Default)]
+struct TablePlan {
+    /// Per sheet index: the rIds to list in `<tableParts>`, in order.
+    sheet_rids: Vec<Vec<String>>,
+    /// `(part_path, xml_bytes)` for each `xl/tables/tableN.xml`.
+    table_parts: Vec<(String, Vec<u8>)>,
+    /// `(rels_path, xml)` for each regenerated `xl/worksheets/_rels/*.rels`.
+    sheet_rels: Vec<(String, String)>,
+    /// Part paths the plan regenerates — skipped when re-emitting opaque parts.
+    superseded: HashSet<String>,
+    /// `/xl/tables/tableN.xml` paths, for the content-type overrides.
+    table_part_names: Vec<String>,
+}
+
+/// Parse a `.rels` part into ordered `(Id, Type, Target)` triples.
+fn parse_rels_triples(xml: &[u8]) -> Vec<(String, String, String)> {
+    let mut reader = Reader::from_reader(xml);
+    reader.config_mut().trim_text(false);
+    let mut out = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Empty(e)) | Ok(Event::Start(e)) if local_name(&e) == "Relationship" => {
+                if let (Some(id), Some(ty), Some(tgt)) =
+                    (attr(&e, "Id"), attr(&e, "Type"), attr(&e, "Target"))
+                {
+                    out.push((id, ty, tgt));
+                }
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
+}
+
+/// Build the table plan for `wb`, numbering table parts globally (table1.xml,
+/// table2.xml, …) and assigning each a sheet-local relationship id that does not
+/// collide with relationships preserved opaquely for that sheet.
+fn plan_tables(wb: &Workbook) -> TablePlan {
+    let mut plan = TablePlan {
+        sheet_rids: vec![Vec::new(); wb.sheets.len()],
+        ..Default::default()
+    };
+    let mut part_counter: u32 = 0;
+
+    // Index opaque parts by name for quick preserved-rels lookup.
+    let opaque_by_name: HashMap<&str, &[u8]> = wb
+        .opaque
+        .iter()
+        .map(|p| (p.name.as_str(), p.data.as_slice()))
+        .collect();
+
+    for (i, sheet) in wb.sheets.iter().enumerate() {
+        if sheet.tables.is_empty() {
+            continue;
+        }
+        let rels_path = format!("xl/worksheets/_rels/sheet{}.xml.rels", i + 1);
+        // Preserve any non-table relationships already on this sheet.
+        let preserved: Vec<(String, String, String)> = opaque_by_name
+            .get(rels_path.as_str())
+            .map(|b| parse_rels_triples(b))
+            .unwrap_or_default();
+        // Number new table rels above the *kept* (non-table) rels only, so the
+        // ids stay stable across repeated saves instead of climbing each time.
+        let kept: Vec<&(String, String, String)> = preserved
+            .iter()
+            .filter(|(_, ty, _)| ty != TABLE_REL_TYPE)
+            .collect();
+        let mut next_rid = kept
+            .iter()
+            .filter_map(|(id, _, _)| id.strip_prefix("rId").and_then(|n| n.parse::<u32>().ok()))
+            .max()
+            .unwrap_or(0)
+            + 1;
+
+        let mut rels_body = String::new();
+        for (id, ty, tgt) in &preserved {
+            if ty == TABLE_REL_TYPE {
+                continue; // drop stale table rels; we re-add fresh ones
+            }
+            let _ = write!(
+                rels_body,
+                r#"<Relationship Id="{}" Type="{}" Target="{}"/>"#,
+                xml_escape(id),
+                xml_escape(ty),
+                xml_escape(tgt)
+            );
+        }
+
+        for table in &sheet.tables {
+            part_counter += 1;
+            let part_name = format!("xl/tables/table{part_counter}.xml");
+            let rid = format!("rId{next_rid}");
+            next_rid += 1;
+
+            let _ = write!(
+                rels_body,
+                r#"<Relationship Id="{}" Type="{}" Target="../tables/table{}.xml"/>"#,
+                xml_escape(&rid),
+                TABLE_REL_TYPE,
+                part_counter
+            );
+
+            plan.sheet_rids[i].push(rid);
+            plan.table_parts
+                .push((part_name.clone(), build_table_xml(table, part_counter)));
+            plan.table_part_names.push(format!("/{part_name}"));
+            plan.superseded.insert(part_name);
+        }
+
+        let mut rels_xml = String::new();
+        rels_xml.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);
+        rels_xml.push_str(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        );
+        rels_xml.push_str(&rels_body);
+        rels_xml.push_str("</Relationships>");
+        plan.superseded.insert(rels_path.clone());
+        plan.sheet_rels.push((rels_path, rels_xml));
+    }
+
+    plan
+}
 
 /// Write a workbook as XLSX to any seekable writer.
 pub fn write<W: Write + Seek>(wb: &Workbook, writer: W) -> Result<()> {
@@ -24,8 +159,11 @@ pub fn write<W: Write + Seek>(wb: &Workbook, writer: W) -> Result<()> {
     // Build the shared string table (dedup) from all text cells.
     let (sst, sst_index) = build_shared_strings(wb);
 
+    // Plan table objects (parts, sheet rels, content-type overrides).
+    let table_plan = plan_tables(wb);
+
     // -- [Content_Types].xml --
-    let content_types = build_content_types(wb);
+    let content_types = build_content_types(wb, &table_plan.table_part_names);
     start(&mut zip, "[Content_Types].xml", &opts)?;
     zip.write_all(content_types.as_bytes())?;
 
@@ -53,7 +191,22 @@ pub fn write<W: Write + Seek>(wb: &Workbook, writer: W) -> Result<()> {
     for (i, sheet) in wb.sheets.iter().enumerate() {
         let path = format!("xl/worksheets/sheet{}.xml", i + 1);
         start(&mut zip, &path, &opts)?;
-        let xml = build_worksheet_xml(wb, sheet, &sst_index);
+        let table_rids = table_plan
+            .sheet_rids
+            .get(i)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let xml = build_worksheet_xml(wb, sheet, &sst_index, table_rids);
+        zip.write_all(xml.as_bytes())?;
+    }
+
+    // -- table parts + regenerated sheet rels --
+    for (name, xml) in &table_plan.table_parts {
+        start(&mut zip, name, &opts)?;
+        zip.write_all(xml)?;
+    }
+    for (name, xml) in &table_plan.sheet_rels {
+        start(&mut zip, name, &opts)?;
         zip.write_all(xml.as_bytes())?;
     }
 
@@ -67,7 +220,7 @@ pub fn write<W: Write + Seek>(wb: &Workbook, writer: W) -> Result<()> {
     // Skip parts we generate ourselves and rels/content-types to avoid conflicts.
     for part in &wb.opaque {
         let n = part.name.as_str();
-        if is_generated(n) {
+        if is_generated(n) || table_plan.superseded.contains(n) {
             continue;
         }
         start(&mut zip, n, &opts)?;
@@ -140,7 +293,7 @@ fn build_shared_strings_xml(sst: &[String]) -> String {
     s
 }
 
-fn build_content_types(wb: &Workbook) -> String {
+fn build_content_types(wb: &Workbook, table_part_names: &[String]) -> String {
     let mut s = String::new();
     s.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);
     s.push_str(r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#);
@@ -158,6 +311,12 @@ fn build_content_types(wb: &Workbook) -> String {
             s,
             r#"<Override PartName="/xl/worksheets/sheet{}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#,
             i + 1
+        );
+    }
+    for name in table_part_names {
+        let _ = write!(
+            s,
+            r#"<Override PartName="{name}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>"#
         );
     }
     s.push_str(r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#);
@@ -247,7 +406,12 @@ fn build_workbook_rels(wb: &Workbook) -> String {
     s
 }
 
-fn build_worksheet_xml(wb: &Workbook, sheet: &Sheet, sst: &HashMap<String, usize>) -> String {
+fn build_worksheet_xml(
+    wb: &Workbook,
+    sheet: &Sheet,
+    sst: &HashMap<String, usize>,
+    table_rids: &[String],
+) -> String {
     let mut s = String::new();
     s.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#);
     s.push_str(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#);
@@ -346,6 +510,15 @@ fn build_worksheet_xml(wb: &Workbook, sheet: &Sheet, sst: &HashMap<String, usize
             let _ = write!(s, r#"<mergeCell ref="{}:{}"/>"#, a, b);
         }
         s.push_str("</mergeCells>");
+    }
+
+    // tableParts must be the last child of <worksheet>.
+    if !table_rids.is_empty() {
+        let _ = write!(s, r#"<tableParts count="{}">"#, table_rids.len());
+        for rid in table_rids {
+            let _ = write!(s, r#"<tablePart r:id="{}"/>"#, xml_escape(rid));
+        }
+        s.push_str("</tableParts>");
     }
 
     s.push_str("</worksheet>");

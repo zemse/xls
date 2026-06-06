@@ -142,7 +142,7 @@ pub fn read_csv<R: Read>(mut reader: R, opts: &CsvReadOptions) -> Result<Workboo
 
 /// Infer a cell type from a raw CSV field: empty, boolean, number, ISO date, or
 /// text. Conservative — anything ambiguous stays text.
-fn infer_cell(field: &str) -> Cell {
+pub fn infer_cell(field: &str) -> Cell {
     if field.is_empty() {
         return Cell::Empty;
     }

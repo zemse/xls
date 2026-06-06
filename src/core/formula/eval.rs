@@ -131,6 +131,19 @@ impl<'a> Evaluator<'a> {
         if let Some((_, v, _)) = self.lookup_binding(name) {
             return v.clone();
         }
+        // Structured table reference, e.g. `Sales[Amount]` or `Sales[#All]`.
+        if name.contains('[') {
+            return match self.wb.resolve_structured(name) {
+                Some((sheet, r)) => Value::Ref(RefRange {
+                    sheet,
+                    start_row: r.start.row,
+                    start_col: r.start.col,
+                    end_row: r.end.row,
+                    end_col: r.end.col,
+                }),
+                None => Value::Error(CellError::Name),
+            };
+        }
         // Look for a sheet-local name first, then workbook scope.
         let def = self
             .wb
@@ -144,6 +157,16 @@ impl<'a> Evaluator<'a> {
                     .find(|d| d.name.eq_ignore_ascii_case(name) && d.scope.is_none())
             });
         let Some(def) = def else {
+            // A bare table name resolves to its data-body range.
+            if let Some((sheet, r)) = self.wb.resolve_structured(name) {
+                return Value::Ref(RefRange {
+                    sheet,
+                    start_row: r.start.row,
+                    start_col: r.start.col,
+                    end_row: r.end.row,
+                    end_col: r.end.col,
+                });
+            }
             return Value::Error(CellError::Name);
         };
         match super::parse::parse(&def.refers_to) {

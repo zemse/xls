@@ -27,11 +27,22 @@ Set a cell (number, text or \fB=\fR formula), recalculate and save.
 .B eval \fIFILE\fR \fIFORMULA\fR
 Evaluate a formula against the file's data and print the result.
 .TP
-.B export \fIFILE\fR \-\-format csv|xlsx|xls [\-\-sheet \fINAME\fR] [\-\-out \fIPATH\fR]
-Convert between formats.
+.B export \fIFILE\fR \-\-format csv|xlsx|xls [\-\-sheet \fINAME\fR] [\-\-out \fIPATH\fR] [\-\-stream]
+Convert between formats. With \fB\-\-stream\fR (csv/tsv/jsonl output, xlsx/csv
+input) rows are streamed without loading the whole workbook into memory \(em for
+files too large to fit in RAM. Streaming uses cached formula values.
 .TP
 .B import \fICSV\fR \-\-into \fITARGET\fR [\-\-sheet \fINAME\fR]
 Add a CSV as a sheet in an existing or new workbook.
+.TP
+.B name list|add|rm \fIFILE\fR ...
+Manage defined names (named ranges): list them, add/replace one
+(\fBadd\fR \fINAME\fR \fIREFERS_TO\fR [\fB\-\-sheet\fR \fIS\fR]), or remove one.
+.TP
+.B table list|add|rm \fIFILE\fR ...
+Manage Excel table objects: list them, create one over a range
+(\fBadd\fR \fIRANGE\fR [\fB\-\-name\fR \fIN\fR] [\fB\-\-no\-header\fR]), or remove one.
+Tables support structured references in formulas (e.g. \fISales[Amount]\fR).
 .TP
 .B diff \fIFILE1\fR \fIFILE2\fR
 Print a cell\-by\-cell diff; exit status 1 if differences are found.

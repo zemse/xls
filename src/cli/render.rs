@@ -67,7 +67,7 @@ pub fn is_date_cell(wb: &Workbook, sheet_idx: usize, row: u32, col: u32) -> bool
 }
 
 /// Render an Excel serial as an ISO date or date-time string.
-fn serial_to_iso(system: DateSystem, serial: f64) -> String {
+pub(crate) fn serial_to_iso(system: DateSystem, serial: f64) -> String {
     match system.serial_to_datetime(serial) {
         Some(dt) => {
             // Whole-day serials render as a bare date; otherwise include time.
@@ -116,7 +116,7 @@ pub fn cell_string(wb: &Workbook, sheet_idx: usize, row: u32, col: u32, opts: &R
 }
 
 /// Escape a string for embedding in a JSON double-quoted literal.
-fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     for ch in s.chars() {
         match ch {
@@ -159,7 +159,7 @@ pub fn cell_json(wb: &Workbook, sheet_idx: usize, row: u32, col: u32, opts: &Rea
 }
 
 /// JSON number token; falls back to a string for non-finite values (invalid in JSON).
-fn json_number(n: f64) -> String {
+pub(crate) fn json_number(n: f64) -> String {
     if n.is_finite() {
         format_number_general(n)
     } else {

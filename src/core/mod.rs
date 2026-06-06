@@ -9,6 +9,7 @@ pub mod formula;
 pub mod model;
 pub mod numfmt;
 pub mod query;
+pub mod stream;
 pub mod styles;
 pub mod value;
 pub mod xls;
