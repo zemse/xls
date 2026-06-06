@@ -177,8 +177,7 @@ xls::core::save_path(&wb, std::path::Path::new("out.xlsx")).unwrap();
 ## Formula coverage
 
 All of Excel's standard worksheet functions are implemented one-by-one, grouped
-by Microsoft category, each with known-answer tests — see
-[FUNCTIONS.md](FUNCTIONS.md) for the full checklist (**all 522 implemented**).
+by Microsoft category, each with known-answer tests (**all 522 implemented**).
 
 | Category | Examples |
 |----------|----------|

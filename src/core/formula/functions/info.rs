@@ -1,4 +1,4 @@
-//! Information functions (IS*, TYPE, N, NA, …). (See FUNCTIONS.md → Information.)
+//! Information functions (IS*, TYPE, N, NA, …).
 
 use super::Registry;
 use crate::core::error::CellError;

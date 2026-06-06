@@ -2,7 +2,7 @@
 //! web (`WEBSERVICE`, `FILTERXML`, `ENCODEURL`), RTD, and pivot-only functions.
 //! These return `#N/A` (or `#NAME?` where Excel itself would not know them) so
 //! that opening a workbook that uses them degrades gracefully rather than
-//! mis-evaluating. (See FUNCTIONS.md → `[EXT]`.)
+//! mis-evaluating.
 
 use super::Registry;
 use crate::core::error::CellError;

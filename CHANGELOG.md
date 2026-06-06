@@ -66,8 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TAKE`, `DROP`, `EXPAND`, `CHOOSEROWS`, `CHOOSECOLS`, `TRIMRANGE`, `TEXTSPLIT`,
   `MODE.MULT`.
 - **`[LAMBDA]` functions**: first-class `LAMBDA` values, `LET`, `MAP`, `REDUCE`,
-  `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`, `ISOMITTED`. With these, **every Excel
-  worksheet function in FUNCTIONS.md is implemented.**
+  `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`, `ISOMITTED`. With these, **every
+  standard Excel worksheet function is implemented.**
 - Bare single-cell-reference formulas (`=A1`) now deref to the cell value.
 
 #### Other formula functions

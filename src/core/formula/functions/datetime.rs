@@ -1,4 +1,4 @@
-//! Date & Time functions. (See FUNCTIONS.md → Date & Time.)
+//! Date & Time functions.
 
 use super::Registry;
 use crate::core::dates::{DateSystem, serial_time_parts};

@@ -24,6 +24,5 @@ artifact — features keep `core` free of UI deps).
   semantics. KAT tests using `functions::testutil::TestCtx`. Lazy special forms
   (IF/AND/OR/IFERROR/IFNA/CHOOSE/IFS/SWITCH) live in `formula/eval.rs`, not the
   registry. Record intentional Excel deviations as `// PARITY:` comments.
-- Check functions off in FUNCTIONS.md as they land.
 - Opaque round-trip: preserve unknown parts/records as `OpaquePart` bytes.
 - Format code before committing.
