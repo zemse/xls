@@ -384,6 +384,14 @@ fn run_command(app: &mut App, editor: &mut Editor, line: &str) {
             app.find_next(rest, false);
         }
         "sort" => sort_selection(app, rest),
+        "tonum" | "num" => {
+            let n = app.coerce_selection_to_numbers();
+            app.status = if n > 0 {
+                format!("Converted {n} text cell(s) to numbers")
+            } else {
+                "No numeric text in selection".into()
+            };
+        }
         "" => {}
         other => {
             app.status = format!("Unknown command: {other}");
@@ -513,17 +521,21 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
             }
         }
         MouseEventKind::Up(MouseButton::Left) => app.end_drag(),
-        // Wheel scrolls the view without moving the cursor. Shift+vertical wheel
-        // scrolls horizontally (common trackpad/terminal convention).
+        // Wheel scrolls the view without moving the cursor. It scrolls
+        // horizontally when Shift is held or the pointer is over the horizontal
+        // scrollbar — a reliable horizontal-scroll path on terminals that never
+        // emit dedicated horizontal-scroll events.
         MouseEventKind::ScrollDown => {
-            if m.modifiers.contains(KeyModifiers::SHIFT) {
+            if m.modifiers.contains(KeyModifiers::SHIFT) || app.pointer_on_hscroll(m.column, m.row)
+            {
                 app.scroll_by(0, 3);
             } else {
                 app.scroll_by(3, 0);
             }
         }
         MouseEventKind::ScrollUp => {
-            if m.modifiers.contains(KeyModifiers::SHIFT) {
+            if m.modifiers.contains(KeyModifiers::SHIFT) || app.pointer_on_hscroll(m.column, m.row)
+            {
                 app.scroll_by(0, -3);
             } else {
                 app.scroll_by(-3, 0);

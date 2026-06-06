@@ -415,6 +415,13 @@ impl App {
         })
     }
 
+    /// True when screen `(col, row)` is over the horizontal scrollbar — used so
+    /// the wheel scrolls horizontally there even on terminals that never emit
+    /// dedicated horizontal-scroll events.
+    pub fn pointer_on_hscroll(&self, col: u16, row: u16) -> bool {
+        matches!(self.hscroll, Some((x, y, len, _, _)) if row == y && col >= x && col < x + len)
+    }
+
     /// Scroll the view by a delta **without** moving the cursor (mouse wheel).
     /// Clamps within the frozen panes and the sheet's data extent (+ a small
     /// margin) so the view can't get lost in empty space.
@@ -504,6 +511,25 @@ impl App {
         if d_row != 0 || d_col != 0 {
             self.move_by(d_row, d_col, false);
         }
+    }
+
+    /// Convert text cells in the selection that look like numbers into real
+    /// numbers (undoable). Returns the count converted. Fixes "numbers stored as
+    /// text" that SUM/AVERAGE ignore.
+    pub fn coerce_selection_to_numbers(&mut self) -> usize {
+        let sel = self.selection();
+        let si = self.active_sheet_idx();
+        let mut changes = Vec::new();
+        for (r, c) in sel.iter_cells() {
+            if let Some(Cell::Text(s)) = self.wb.sheets[si].get(r, c)
+                && let Some(n) = crate::core::formula::coerce::parse_number_text(s)
+            {
+                changes.push((r, c, Cell::Number(n)));
+            }
+        }
+        let count = changes.len();
+        self.apply_cells(changes);
+        count
     }
 
     /// Clear all cells in the current selection.
@@ -835,6 +861,33 @@ mod tests {
             formula_ref_highlights("=$c$3:d4", 99),
             vec![(2, 2, 3, 3, false)]
         );
+    }
+
+    #[test]
+    fn coerce_selection_to_numbers_is_undoable() {
+        let mut a = app();
+        a.move_to(0, 0, false);
+        a.commit_edit("6,000.00", 0, 0); // parsed as text by the TUI input parser?
+        // Force a text cell regardless of input parsing.
+        let si = a.active_sheet_idx();
+        a.wb.sheets[si].set_a1("A1", Cell::Text("6,000.00".into()));
+        a.move_to(0, 0, false);
+        let n = a.coerce_selection_to_numbers();
+        assert_eq!(n, 1);
+        assert_eq!(a.sheet().value(0, 0), CellValue::Number(6000.0));
+        a.undo();
+        assert_eq!(a.sheet().value(0, 0), CellValue::Text("6,000.00".into()));
+    }
+
+    #[test]
+    fn pointer_on_hscroll_hit_test() {
+        let mut a = app();
+        a.hscroll = Some((6, 23, 40, 100, 40)); // bar on row 23, cols 6..46
+        assert!(a.pointer_on_hscroll(10, 23));
+        assert!(!a.pointer_on_hscroll(10, 22)); // wrong row
+        assert!(!a.pointer_on_hscroll(46, 23)); // just past the bar
+        a.hscroll = None;
+        assert!(!a.pointer_on_hscroll(10, 23));
     }
 
     #[test]

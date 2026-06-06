@@ -205,6 +205,24 @@ impl Sheet {
             .any(|m| m.contains(row, col) && (m.start.row != row || m.start.col != col))
     }
 
+    /// Convert text cells in `range` that look like numbers (incl. thousands
+    /// separators and `%`) into real [`Cell::Number`]s. Returns how many were
+    /// converted. Handy for "numbers stored as text" exports that `SUM` ignores.
+    pub fn coerce_text_to_numbers(&mut self, range: CellRange) -> usize {
+        let mut converted = 0;
+        for (r, c) in range.iter_cells() {
+            let num = match self.get(r, c) {
+                Some(Cell::Text(s)) => crate::core::formula::coerce::parse_number_text(s),
+                _ => None,
+            };
+            if let Some(n) = num {
+                self.set(r, c, Cell::Number(n));
+                converted += 1;
+            }
+        }
+        converted
+    }
+
     /// Clear every cell (and its style) in a rectangular range.
     pub fn clear_range(&mut self, range: CellRange) {
         for (r, c) in range.iter_cells() {
@@ -535,6 +553,20 @@ mod tests {
         s.delete_rows(1, 2); // removes rows 1,2 → first merge gone, second shifts up
         assert_eq!(s.merged.len(), 1);
         assert_eq!(s.merged[0].to_a1(), "A4:B4");
+    }
+
+    #[test]
+    fn coerce_text_to_numbers_handles_separators() {
+        let mut s = Sheet::new("x");
+        s.set_a1("A1", Cell::Text("6,000.00".into()));
+        s.set_a1("A2", Cell::Text("1,51,302.63".into())); // Indian grouping
+        s.set_a1("A3", Cell::Text("hello".into())); // not numeric
+        s.set_a1("A4", Cell::Number(5.0)); // already a number
+        let n = s.coerce_text_to_numbers(CellRange::parse_a1("A1:A4").unwrap());
+        assert_eq!(n, 2);
+        assert_eq!(s.value(0, 0), CellValue::Number(6000.0));
+        assert_eq!(s.value(1, 0), CellValue::Number(151302.63));
+        assert_eq!(s.value(2, 0), CellValue::Text("hello".into())); // unchanged
     }
 
     #[test]

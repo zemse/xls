@@ -214,6 +214,19 @@ enum Command {
         sheet: Option<String>,
     },
 
+    /// Convert "numbers stored as text" in a range into real numbers and save.
+    ///
+    /// Useful when SUM/AVERAGE return 0 because a column holds text like
+    /// `"6,000.00"` (common in bank/CSV exports).
+    ToNumber {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Range to convert, e.g. `H1:H200`.
+        range: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
     /// Create a new empty workbook file (format from the extension).
     New {
         /// Path to create, e.g. `book.xlsx`, `book.xls`, or `book.csv`.
@@ -445,6 +458,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let at = parse_column(&col)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.delete_cols(at, count))?;
             core::save_path(&wb, Path::new(&file))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::ToNumber { file, range, sheet }) => {
+            let mut wb = open_file_or_stdin(&file)?;
+            let rng = parse_range(&wb, &range)?;
+            let mut n = 0;
+            mutate_sheet(&mut wb, sheet.as_deref(), |s| {
+                n = s.coerce_text_to_numbers(rng)
+            })?;
+            core::save_path(&wb, Path::new(&file))?;
+            println!("Converted {n} text cell(s) to numbers");
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::New { file, sheet }) => {
