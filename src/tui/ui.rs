@@ -157,6 +157,7 @@ fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
         ' ',
         header_style,
     );
+    app.col_header_rects.clear();
     for &(col, cx, cw) in &col_layout {
         let label = col_index_to_letters(col);
         let style = if col == app.cursor_col {
@@ -167,6 +168,7 @@ fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
         fill_rect(buf, Rect::new(cx, area.y, cw, 1), ' ', style);
         let centered = center(&label, cw as usize);
         buf.set_stringn(cx, area.y, &centered, cw as usize, style);
+        app.col_header_rects.push((col, cx, cw));
     }
 
     // Row headers.

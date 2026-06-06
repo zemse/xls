@@ -460,6 +460,10 @@ fn sort_key(v: &crate::core::CellValue) -> f64 {
 fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
+            // Column-resize grab on a header border?
+            if app.try_begin_col_resize(m.column, m.row) {
+                return;
+            }
             // Scrollbar press?
             if app.scrollbar_drag(m.column, m.row) {
                 return;
@@ -489,7 +493,11 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
             }
         }
         MouseEventKind::Drag(MouseButton::Left) => {
-            // Dragging a scrollbar scrolls; otherwise extend the selection.
+            // A column resize in progress takes priority, then scrollbar drag,
+            // otherwise extend the selection.
+            if app.drag_col_resize(m.column) {
+                return;
+            }
             if app.scrollbar_drag(m.column, m.row) {
                 return;
             }
@@ -497,6 +505,7 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
                 app.move_to(r, c, true); // extend selection
             }
         }
+        MouseEventKind::Up(MouseButton::Left) => app.end_drag(),
         // Wheel scrolls the view without moving the cursor. Shift+vertical wheel
         // scrolls horizontally (common trackpad/terminal convention).
         MouseEventKind::ScrollDown => {

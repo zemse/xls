@@ -115,6 +115,10 @@ pub struct App {
     /// renderer: (x, y, len, total, visible). `None` when not drawn.
     pub vscroll: Option<(u16, u16, u16, usize, usize)>,
     pub hscroll: Option<(u16, u16, u16, usize, usize)>,
+    /// Visible column-header rects for resize hit-testing: (col, x, width).
+    pub col_header_rects: Vec<(u32, u16, u16)>,
+    /// Active column resize drag: (col, left_x). `None` when not resizing.
+    pub resizing_col: Option<(u32, u16)>,
 }
 
 impl App {
@@ -149,6 +153,8 @@ impl App {
             grid_area: (0, 0, 0, 0),
             vscroll: None,
             hscroll: None,
+            col_header_rects: Vec::new(),
+            resizing_col: None,
         }
     }
 
@@ -216,6 +222,40 @@ impl App {
             self.anchor_col = self.cursor_col;
         }
         self.scroll_to_cursor = true;
+    }
+
+    /// Begin a column-width resize if `(col, row)` is on a column header's right
+    /// border (the grab handle). Returns true if a resize started.
+    pub fn try_begin_col_resize(&mut self, col: u16, row: u16) -> bool {
+        if row != self.grid_area.1 {
+            return false;
+        }
+        for &(c, x, w) in &self.col_header_rects {
+            if w > 0 && col == x + w - 1 {
+                self.resizing_col = Some((c, x));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Continue an in-progress column resize: set the column's width so its right
+    /// edge follows the pointer at screen column `col`. Returns true while
+    /// resizing.
+    pub fn drag_col_resize(&mut self, col: u16) -> bool {
+        let Some((c, x)) = self.resizing_col else {
+            return false;
+        };
+        let new_w = (col.saturating_sub(x) + 1).clamp(layout::MIN_COL_WIDTH, layout::MAX_COL_WIDTH);
+        let si = self.active_sheet_idx();
+        self.wb.sheets[si].columns.entry(c).or_default().width = Some(new_w as f64);
+        self.modified = true;
+        true
+    }
+
+    /// End any in-progress mouse drag (column resize).
+    pub fn end_drag(&mut self) {
+        self.resizing_col = None;
     }
 
     /// Handle a mouse press/drag at `(col, row)` on a scrollbar. Returns true if
@@ -648,6 +688,32 @@ mod tests {
         // Scrolling up past the top clamps at 0.
         a.scroll_by(-100, 0);
         assert_eq!(a.scroll_row, 0);
+    }
+
+    #[test]
+    fn column_resize_drag() {
+        let mut a = app();
+        a.grid_area = (0, 0, 80, 24); // header row at y = 0
+        // Column 2 header at x=20, width 9 → right-edge grab handle at x+w-1 = 28.
+        a.col_header_rects = vec![(2, 20, 9)];
+        assert!(!a.try_begin_col_resize(25, 0)); // not on the handle
+        assert!(!a.try_begin_col_resize(28, 1)); // wrong row
+        assert!(a.try_begin_col_resize(28, 0)); // on the handle
+        assert_eq!(a.resizing_col, Some((2, 20)));
+        // Drag the right edge to column 35 → width = 35 - 20 + 1 = 16.
+        assert!(a.drag_col_resize(35));
+        let si = a.active_sheet_idx();
+        assert_eq!(a.wb.sheets[si].columns.get(&2).unwrap().width, Some(16.0));
+        assert!(a.modified);
+        // Dragging left past the minimum clamps.
+        a.drag_col_resize(20);
+        assert_eq!(
+            a.wb.sheets[si].columns.get(&2).unwrap().width,
+            Some(layout::MIN_COL_WIDTH as f64)
+        );
+        a.end_drag();
+        assert!(a.resizing_col.is_none());
+        assert!(!a.drag_col_resize(40)); // no-op after release
     }
 
     #[test]
