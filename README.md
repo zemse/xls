@@ -80,6 +80,7 @@ xls sort report.xlsx --by amount --desc        # stable multi-key sort (header k
 xls dedup report.xlsx --on id        # drop duplicate rows by key column(s)
 xls append base.xlsx new.xlsx        # append rows, aligned by header name
 xls to-number report.xlsx H1:H200    # force-convert any numeric text in a range
+xls to-date report.xlsx A2:A83 --format dd/mm/yyyy   # force-convert text dates to real dates
 xls format-set report.xlsx C2:C154 'dd/mm/yyyy'   # set a number format
 xls autofit report.xlsx              # fit column widths to content
 xls style report.xlsx A1:D1 --bold --bg FFFF00    # basic styling
@@ -122,6 +123,12 @@ Run `xls --help` for the full reference and `xls <cmd> --help` per subcommand.
 > data — the cells stay text and the file is untouched. `COUNT` stays strict
 > (so `COUNT` < `COUNTA` flags text-stored numbers). To convert permanently,
 > use `xls to-number <file> <range>` or the TUI `:tonum` on a selection.
+>
+> **Dates stored as text:** likewise, exports often store dates as text
+> (`"04/04/2025"`). `xls to-date <file> <range> --format dd/mm/yyyy` parses them
+> into real date serials and applies the format, so `get --raw --dates serial`
+> (or `iso`) then emits machine-readable values. `xls profile` flags text-stored
+> dates the same way it flags text-stored numbers.
 
 ## TUI
 

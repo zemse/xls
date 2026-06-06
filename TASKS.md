@@ -34,6 +34,7 @@ _★ = would have directly helped a real bank-statement→Google-Sheets task (ap
 
 # write-side formatting
 - [x] ★ **`format-set`** — `xls format-set <file> C2:C154 'dd/mm/yyyy'` sets a cell/range number format (preserves other style attributes).
+- [x] ★ **`to-date`** — `xls to-date <file> A2:A83 --format dd/mm/yyyy` parses text-stored dates (e.g. an SBI export's `"04/04/2025"`) into real date serials and applies that format, so `get --raw --dates serial|iso` then emits serials/ISO directly. The date twin of `to-number`; Excel-style format tokens, day-first safe (`m` is minute next to `h`/`s`, else month). `profile` now also flags text-stored dates (a hint to run `to-date`).
 - [x] **Column auto-width** — `xls autofit <file> [cols]` fits column widths to content (clamped 3–120 char units).
 - [x] **Basic cell styling** — `xls style <file> A1:C1 --bold --italic --color RRGGBB --bg RRGGBB`.
 

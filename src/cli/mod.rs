@@ -297,6 +297,24 @@ enum Command {
         sheet: Option<String>,
     },
 
+    /// Convert "dates stored as text" in a range into real date values and save.
+    ///
+    /// The date twin of `to-number`: parses each text cell with the given
+    /// Excel-style `--format`, stores the Excel serial, and applies that format
+    /// so the cell displays (and reads via `get --raw --dates`) as a real date.
+    /// Useful for bank/CSV exports that store dates as text like `04/04/2025`.
+    ToDate {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Range to convert, e.g. `A2:A200`.
+        range: String,
+        /// Excel-style date format, e.g. `dd/mm/yyyy` or `dd/mm/yyyy hh:mm:ss`.
+        #[arg(long, short = 'f')]
+        format: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
     /// Create a new empty workbook file (format from the extension).
     New {
         /// Path to create, e.g. `book.xlsx`, `book.xls`, or `book.csv`.
@@ -848,6 +866,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             })?;
             save_with_opts(&wb, &file, password, &save)?;
             println!("Converted {n} text cell(s) to numbers");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::ToDate {
+            file,
+            range,
+            format,
+            sheet,
+        }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let n = cmd_to_date(&mut wb, &range, &format, sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            println!("Converted {n} text cell(s) to dates");
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::New { file, sheet }) => {
@@ -1573,6 +1603,43 @@ pub fn cmd_format_set(
     Ok(n)
 }
 
+/// Convert text-stored dates in `range` into real date values using the
+/// Excel-style `fmt`, applying `fmt` as the cell's number format so they
+/// display (and read via `--raw --dates`) as dates. Returns the count.
+/// Non-matching / non-text cells are left untouched (mirrors `to-number`).
+pub fn cmd_to_date(
+    wb: &mut Workbook,
+    range: &str,
+    fmt: &str,
+    sheet: Option<&str>,
+) -> anyhow::Result<usize> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let rng = parse_range(wb, range)?;
+    let system = wb.date_system;
+    let mut converted = 0;
+    for (r, c) in rng.iter_cells() {
+        let serial = match wb.sheets[idx].get(r, c) {
+            Some(Cell::Text(s)) => crate::core::dates::parse_text_date(s, fmt, system),
+            _ => None,
+        };
+        if let Some(serial) = serial {
+            wb.sheets[idx].set(r, c, Cell::Number(serial));
+            // Apply the date format (preserving any other style attributes).
+            let mut style = wb.sheets[idx]
+                .style_at(r, c)
+                .and_then(|si| wb.styles.get(si).cloned())
+                .unwrap_or_default();
+            style.number_format = fmt.to_string();
+            style.number_format_id = None;
+            let new_idx = wb.styles.intern(style);
+            wb.sheets[idx].set_style(r, c, new_idx);
+            converted += 1;
+        }
+    }
+    recalc_if_formulas(wb);
+    Ok(converted)
+}
+
 /// Keyed, row-wise diff: match rows by the value in `key_col` and report rows
 /// added / removed / changed by key. Row 0 is treated as a header.
 pub fn cmd_diff_keyed(
@@ -1967,6 +2034,7 @@ pub fn cmd_profile(wb: &Workbook, column: &str, sheet: Option<&str>) -> anyhow::
     let mut numeric = 0u64;
     let mut text = 0u64;
     let mut text_numbers = 0u64;
+    let mut text_dates = 0u64;
     let mut sum = 0.0;
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
@@ -1989,6 +2057,8 @@ pub fn cmd_profile(wb: &Workbook, column: &str, sheet: Option<&str>) -> anyhow::
                 text += 1;
                 if crate::core::formula::coerce::parse_number_text(t).is_some() {
                     text_numbers += 1;
+                } else if crate::core::dates::looks_like_date(t) {
+                    text_dates += 1;
                 }
             }
             _ => {}
@@ -2023,6 +2093,12 @@ pub fn cmd_profile(wb: &Workbook, column: &str, sheet: Option<&str>) -> anyhow::
         out.push_str(&format!(
             "WARNING:  {text_numbers} value(s) are numbers stored as text \
              (SUM/AVERAGE ignore them) — run `xls to-number` to fix\n"
+        ));
+    }
+    if text_dates > 0 {
+        out.push_str(&format!(
+            "WARNING:  {text_dates} value(s) look like dates stored as text \
+             (not real dates) — run `xls to-date --format <code>` to fix\n"
         ));
     }
     Ok(out.trim_end().to_string())
@@ -2985,6 +3061,54 @@ mod tests {
         s.set_a1("A3", Cell::Number(100.0));
         let out = cmd_profile(&wb, "amount", None).unwrap();
         assert!(out.contains("numbers stored as text"), "{out}");
+    }
+
+    #[test]
+    fn profile_flags_text_dates() {
+        let mut wb = Workbook::new();
+        let s = wb.sheet_mut(0).unwrap();
+        s.set_a1("A1", Cell::Text("date".into()));
+        s.set_a1("A2", Cell::Text("04/04/2025".into())); // text-stored date
+        s.set_a1("A3", Cell::Text("13/04/2025".into()));
+        let out = cmd_profile(&wb, "date", None).unwrap();
+        assert!(out.contains("dates stored as text"), "{out}");
+    }
+
+    #[test]
+    fn to_date_converts_and_formats() {
+        let mut wb = Workbook::new();
+        {
+            let s = wb.sheet_mut(0).unwrap();
+            s.set_a1("A1", Cell::Text("04/04/2025".into()));
+            s.set_a1("A2", Cell::Text("13/04/2025".into()));
+            s.set_a1("A3", Cell::Text("not a date".into()));
+        }
+        let n = cmd_to_date(&mut wb, "A1:A3", "dd/mm/yyyy", None).unwrap();
+        assert_eq!(n, 2); // the garbage row is left as text
+
+        // The converted cells are now real numeric date serials...
+        let serial = crate::core::dates::ymd_to_serial(wb.date_system, 2025, 4, 4).unwrap();
+        assert_eq!(wb.sheets[0].value(0, 0), CellValue::Number(serial));
+        assert_eq!(
+            wb.sheets[0].value(2, 0),
+            CellValue::Text("not a date".into())
+        );
+
+        // ...carrying a date number format (so `format`/`--dates` recognize them).
+        assert_eq!(
+            render::describe_number_format(&wb, 0, 0, 0),
+            "DATE dd/mm/yyyy"
+        );
+        // Raw serial is now emittable directly.
+        let opts = render::ReadOpts {
+            raw: true,
+            dates: Some(render::DateMode::Serial),
+            ..Default::default()
+        };
+        assert_eq!(
+            render::cell_string(&wb, 0, 0, 0, &opts),
+            crate::core::value::format_number_general(serial)
+        );
     }
 
     #[test]
