@@ -146,6 +146,94 @@ mod integration_tests {
         );
     }
 
+    /// Materialize an array/scalar formula result into row-major scalars.
+    fn eval_grid(formula: &str) -> (usize, usize, Vec<Value>) {
+        match eval_str(formula) {
+            Value::Array(a) => (a.rows, a.cols, a.data),
+            other => (1, 1, vec![other]),
+        }
+    }
+
+    fn nums(formula: &str) -> Vec<f64> {
+        eval_grid(formula)
+            .2
+            .into_iter()
+            .map(|v| match v {
+                Value::Number(n) => n,
+                other => panic!("expected number, got {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn array_broadcast_operators() {
+        // A range compared to a scalar yields a boolean array.
+        assert_eq!(
+            eval_grid("={1;2;3}>2").2,
+            vec![Value::Bool(false), Value::Bool(false), Value::Bool(true)]
+        );
+        // Element-wise arithmetic, scalar broadcast.
+        assert_eq!(nums("={1,2,3}*2"), vec![2.0, 4.0, 6.0]);
+        // Unary negation over an array.
+        assert_eq!(nums("=-{1,2,3}"), vec![-1.0, -2.0, -3.0]);
+    }
+
+    #[test]
+    fn sort_and_sortby() {
+        assert_eq!(nums("=SORT({3;1;2})"), vec![1.0, 2.0, 3.0]);
+        assert_eq!(nums("=SORT({3;1;2},1,-1)"), vec![3.0, 2.0, 1.0]);
+        // SORTBY orders the first array by the key array.
+        assert_eq!(
+            eval_grid(r#"=SORTBY({"c";"a";"b"},{3;1;2})"#).2,
+            vec![
+                Value::Text("a".into()),
+                Value::Text("b".into()),
+                Value::Text("c".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn unique_and_filter() {
+        assert_eq!(nums("=UNIQUE({1;2;2;3;1})"), vec![1.0, 2.0, 3.0]);
+        // FILTER with a boolean-array condition derived from a comparison.
+        assert_eq!(nums("=FILTER({1;2;3;4},{1;2;3;4}>2)"), vec![3.0, 4.0]);
+        // No matches → if_empty fallback.
+        assert_eq!(
+            eval_str(r#"=FILTER({1;2},{0;0},"none")"#),
+            Value::Text("none".into())
+        );
+    }
+
+    #[test]
+    fn sequence_take_drop_stack() {
+        assert_eq!(nums("=SEQUENCE(1,5)"), vec![1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(nums("=SEQUENCE(1,3,10,5)"), vec![10.0, 15.0, 20.0]);
+        assert_eq!(nums("=TAKE({1;2;3;4},2)"), vec![1.0, 2.0]);
+        assert_eq!(nums("=TAKE({1;2;3;4},-2)"), vec![3.0, 4.0]);
+        assert_eq!(nums("=DROP({1;2;3;4},1)"), vec![2.0, 3.0, 4.0]);
+        assert_eq!(nums("=VSTACK({1;2},{3;4})"), vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(nums("=CHOOSECOLS({1,2,3},3,1)"), vec![3.0, 1.0]);
+    }
+
+    #[test]
+    fn textsplit_and_mode_mult() {
+        // Column split → single row.
+        assert_eq!(
+            eval_grid(r#"=TEXTSPLIT("a,b,c",",")"#).2,
+            vec![
+                Value::Text("a".into()),
+                Value::Text("b".into()),
+                Value::Text("c".into())
+            ]
+        );
+        // Row + column delimiters → 2×2 grid.
+        let (r, c, _) = eval_grid(r#"=TEXTSPLIT("a,b;c,d",",",";")"#);
+        assert_eq!((r, c), (2, 2));
+        // MODE.MULT returns all modes (2 and 3 both appear twice).
+        assert_eq!(nums("=MODE.MULT({1;2;2;3;3})"), vec![2.0, 3.0]);
+    }
+
     #[test]
     fn percentof_basic() {
         approx("=PERCENTOF(25,100)", 0.25);

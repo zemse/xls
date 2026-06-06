@@ -136,24 +136,14 @@ impl<'a> Evaluator<'a> {
 
     fn eval_unary(&mut self, op: UnaryOp, expr: &Expr) -> Value {
         let v = self.eval(expr);
+        // Array context: apply element-wise.
+        if is_arrayish(&v) {
+            let arr = self.materialize_bcast(v);
+            let data = arr.data.into_iter().map(|e| scalar_unop(op, e)).collect();
+            return Value::Array(Array::new(arr.rows, arr.cols, data));
+        }
         let v = self.deref_scalar(v);
-        if let Value::Error(e) = v {
-            return Value::Error(e);
-        }
-        match op {
-            UnaryOp::Plus => match coerce::to_number(&v) {
-                Ok(n) => Value::Number(n),
-                Err(e) => Value::Error(e),
-            },
-            UnaryOp::Neg => match coerce::to_number(&v) {
-                Ok(n) => Value::Number(-n),
-                Err(e) => Value::Error(e),
-            },
-            UnaryOp::Percent => match coerce::to_number(&v) {
-                Ok(n) => Value::Number(n / 100.0),
-                Err(e) => Value::Error(e),
-            },
-        }
+        scalar_unop(op, v)
     }
 
     fn eval_binary(&mut self, op: BinaryOp, lhs: &Expr, rhs: &Expr) -> Value {
@@ -167,77 +157,47 @@ impl<'a> Evaluator<'a> {
 
         let l = self.eval(lhs);
         let r = self.eval(rhs);
+
+        // Array context: if either side is an array or a multi-cell range, apply
+        // the operator element-wise (broadcasting scalars / 1×n / m×1), yielding
+        // an array. This is what makes `A1:A10>5` a boolean array — the input
+        // FILTER/SORTBY need — and what lets `range*2` spill.
+        if is_arrayish(&l) || is_arrayish(&r) {
+            return self.broadcast_binary(op, l, r);
+        }
+
         let l = self.deref_scalar(l);
         let r = self.deref_scalar(r);
+        scalar_binop(op, l, r)
+    }
 
-        if let Value::Error(e) = l {
-            return Value::Error(e);
+    /// Apply a binary operator element-wise over array/range operands.
+    fn broadcast_binary(&mut self, op: BinaryOp, l: Value, r: Value) -> Value {
+        let la = self.materialize_bcast(l);
+        let ra = self.materialize_bcast(r);
+        let Some(rows) = bcast_dim(la.rows, ra.rows) else {
+            return Value::Error(CellError::NA);
+        };
+        let Some(cols) = bcast_dim(la.cols, ra.cols) else {
+            return Value::Error(CellError::NA);
+        };
+        let mut data = Vec::with_capacity(rows * cols);
+        for i in 0..rows {
+            for j in 0..cols {
+                let a = la.data[bcast_idx(i, j, la.rows, la.cols)].clone();
+                let b = ra.data[bcast_idx(i, j, ra.rows, ra.cols)].clone();
+                data.push(scalar_binop(op, a, b));
+            }
         }
-        if let Value::Error(e) = r {
-            return Value::Error(e);
-        }
+        Value::Array(Array::new(rows, cols, data))
+    }
 
-        match op {
-            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
-                let (a, b) = match (coerce::to_number(&l), coerce::to_number(&r)) {
-                    (Ok(a), Ok(b)) => (a, b),
-                    (Err(e), _) | (_, Err(e)) => return Value::Error(e),
-                };
-                let result = match op {
-                    BinaryOp::Add => a + b,
-                    BinaryOp::Sub => a - b,
-                    BinaryOp::Mul => a * b,
-                    BinaryOp::Div => {
-                        if b == 0.0 {
-                            return Value::Error(CellError::Div0);
-                        }
-                        a / b
-                    }
-                    BinaryOp::Pow => {
-                        let p = a.powf(b);
-                        if p.is_nan() {
-                            return Value::Error(CellError::Num);
-                        }
-                        p
-                    }
-                    _ => unreachable!(),
-                };
-                if !result.is_finite() {
-                    return Value::Error(CellError::Num);
-                }
-                Value::Number(result)
-            }
-            BinaryOp::Concat => {
-                let a = match coerce::to_text(&l) {
-                    Ok(s) => s,
-                    Err(e) => return Value::Error(e),
-                };
-                let b = match coerce::to_text(&r) {
-                    Ok(s) => s,
-                    Err(e) => return Value::Error(e),
-                };
-                Value::Text(a + &b)
-            }
-            BinaryOp::Eq
-            | BinaryOp::Ne
-            | BinaryOp::Lt
-            | BinaryOp::Le
-            | BinaryOp::Gt
-            | BinaryOp::Ge => {
-                let ord = coerce::compare(&l, &r);
-                use std::cmp::Ordering::*;
-                let res = match op {
-                    BinaryOp::Eq => ord == Equal,
-                    BinaryOp::Ne => ord != Equal,
-                    BinaryOp::Lt => ord == Less,
-                    BinaryOp::Le => ord != Greater,
-                    BinaryOp::Gt => ord == Greater,
-                    BinaryOp::Ge => ord != Less,
-                    _ => unreachable!(),
-                };
-                Value::Bool(res)
-            }
-            _ => unreachable!(),
+    /// Materialize a value to a dense array for broadcasting (scalar → 1×1).
+    fn materialize_bcast(&mut self, v: Value) -> Array {
+        match v {
+            Value::Array(a) => a,
+            Value::Ref(r) => self.ref_to_array(r),
+            other => Array::scalar(other),
         }
     }
 
@@ -502,6 +462,126 @@ impl<'a> Evaluator<'a> {
             return self.cell(r.sheet, cur.row, r.start_col);
         }
         Value::Error(CellError::Value)
+    }
+}
+
+/// True if a value should drive element-wise (array) operator behavior: an
+/// array, or a multi-cell range reference (a single cell is treated as scalar).
+fn is_arrayish(v: &Value) -> bool {
+    match v {
+        Value::Array(_) => true,
+        Value::Ref(r) => !r.is_single(),
+        _ => false,
+    }
+}
+
+/// Broadcast two dimension sizes: equal, or one is 1 (repeated). `None` if
+/// incompatible.
+fn bcast_dim(a: usize, b: usize) -> Option<usize> {
+    if a == b {
+        Some(a)
+    } else if a == 1 {
+        Some(b)
+    } else if b == 1 {
+        Some(a)
+    } else {
+        None
+    }
+}
+
+/// Index into a (possibly 1-sized, broadcast) array dimension.
+fn bcast_idx(i: usize, j: usize, rows: usize, cols: usize) -> usize {
+    let r = if rows == 1 { 0 } else { i };
+    let c = if cols == 1 { 0 } else { j };
+    r * cols + c
+}
+
+/// Apply a unary operator to one already-dereferenced scalar.
+fn scalar_unop(op: UnaryOp, v: Value) -> Value {
+    if let Value::Error(e) = v {
+        return Value::Error(e);
+    }
+    match op {
+        UnaryOp::Plus => match coerce::to_number(&v) {
+            Ok(n) => Value::Number(n),
+            Err(e) => Value::Error(e),
+        },
+        UnaryOp::Neg => match coerce::to_number(&v) {
+            Ok(n) => Value::Number(-n),
+            Err(e) => Value::Error(e),
+        },
+        UnaryOp::Percent => match coerce::to_number(&v) {
+            Ok(n) => Value::Number(n / 100.0),
+            Err(e) => Value::Error(e),
+        },
+    }
+}
+
+/// Apply a (non-reference) binary operator to two already-dereferenced scalars.
+fn scalar_binop(op: BinaryOp, l: Value, r: Value) -> Value {
+    if let Value::Error(e) = l {
+        return Value::Error(e);
+    }
+    if let Value::Error(e) = r {
+        return Value::Error(e);
+    }
+    match op {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Pow => {
+            let (a, b) = match (coerce::to_number(&l), coerce::to_number(&r)) {
+                (Ok(a), Ok(b)) => (a, b),
+                (Err(e), _) | (_, Err(e)) => return Value::Error(e),
+            };
+            let result = match op {
+                BinaryOp::Add => a + b,
+                BinaryOp::Sub => a - b,
+                BinaryOp::Mul => a * b,
+                BinaryOp::Div => {
+                    if b == 0.0 {
+                        return Value::Error(CellError::Div0);
+                    }
+                    a / b
+                }
+                BinaryOp::Pow => {
+                    let p = a.powf(b);
+                    if p.is_nan() {
+                        return Value::Error(CellError::Num);
+                    }
+                    p
+                }
+                _ => unreachable!(),
+            };
+            if !result.is_finite() {
+                return Value::Error(CellError::Num);
+            }
+            Value::Number(result)
+        }
+        BinaryOp::Concat => {
+            let a = match coerce::to_text(&l) {
+                Ok(s) => s,
+                Err(e) => return Value::Error(e),
+            };
+            let b = match coerce::to_text(&r) {
+                Ok(s) => s,
+                Err(e) => return Value::Error(e),
+            };
+            Value::Text(a + &b)
+        }
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+            let ord = coerce::compare(&l, &r);
+            use std::cmp::Ordering::*;
+            let res = match op {
+                BinaryOp::Eq => ord == Equal,
+                BinaryOp::Ne => ord != Equal,
+                BinaryOp::Lt => ord == Less,
+                BinaryOp::Le => ord != Greater,
+                BinaryOp::Gt => ord == Greater,
+                BinaryOp::Ge => ord != Less,
+                _ => unreachable!(),
+            };
+            Value::Bool(res)
+        }
+        // Reference operators are handled before scalar coercion.
+        BinaryOp::Range | BinaryOp::Union | BinaryOp::Intersect => Value::Error(CellError::Value),
     }
 }
 

@@ -12,6 +12,7 @@ use super::value::Value;
 
 pub mod database;
 pub mod datetime;
+pub mod dynamic;
 pub mod engineering;
 pub mod financial;
 pub mod info;
@@ -119,6 +120,7 @@ impl Registry {
         financial::register(&mut r);
         engineering::register(&mut r);
         database::register(&mut r);
+        dynamic::register(&mut r);
         stubs::register(&mut r);
         r
     }

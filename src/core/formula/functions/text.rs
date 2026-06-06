@@ -4,7 +4,7 @@ use super::{Registry, VARIADIC, wildcard_match};
 use crate::core::error::CellError;
 use crate::core::formula::coerce::{to_number, to_text};
 use crate::core::formula::context::Context;
-use crate::core::formula::value::Value;
+use crate::core::formula::value::{Array, Value};
 
 pub fn register(r: &mut Registry) {
     // concatenation
@@ -65,6 +65,7 @@ pub fn register(r: &mut Registry) {
     // ── Modern text functions
     r.add("TEXTBEFORE", 2, 6, false, textbefore);
     r.add("TEXTAFTER", 2, 6, false, textafter);
+    r.add("TEXTSPLIT", 2, 6, false, textsplit);
     r.add("VALUETOTEXT", 1, 2, false, valuetotext);
     r.add("ARRAYTOTEXT", 1, 2, false, arraytotext);
 
@@ -1049,6 +1050,111 @@ fn textbefore(_: &mut dyn Context, args: &[Value]) -> Value {
 ///
 /// Returns the substring after the Nth occurrence of `delimiter`.
 /// PARITY: match_end and if_not_found beyond a plain scalar are simplified here.
+/// Collect delimiter strings from an argument (an array yields several).
+fn collect_delims(v: &Value) -> Vec<String> {
+    let raw = match v {
+        Value::Array(a) => a.data.iter().filter_map(|e| to_text(e).ok()).collect(),
+        other => to_text(other).into_iter().collect::<Vec<_>>(),
+    };
+    raw.into_iter().filter(|d| !d.is_empty()).collect()
+}
+
+/// Split `s` on the earliest occurrence of any delimiter (case-insensitive when
+/// `ci`). Delimiters are assumed ASCII (the common case) for byte alignment.
+fn split_on_any(s: &str, delims: &[String], ci: bool) -> Vec<String> {
+    if delims.is_empty() {
+        return vec![s.to_string()];
+    }
+    let hay = if ci { s.to_lowercase() } else { s.to_string() };
+    let dl: Vec<String> = if ci {
+        delims.iter().map(|d| d.to_lowercase()).collect()
+    } else {
+        delims.to_vec()
+    };
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut pos = 0usize;
+    loop {
+        let mut best: Option<(usize, usize)> = None;
+        for d in &dl {
+            if let Some(rel) = hay[pos..].find(d.as_str()) {
+                let ms = pos + rel;
+                if best.is_none_or(|(bs, _)| ms < bs) {
+                    best = Some((ms, d.len()));
+                }
+            }
+        }
+        match best {
+            Some((ms, ml)) => {
+                out.push(s[start..ms].to_string());
+                pos = ms + ml;
+                start = pos;
+            }
+            None => {
+                out.push(s[start..].to_string());
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// `TEXTSPLIT(text, col_delim, [row_delim], [ignore_empty], [match_mode], [pad])`
+/// — split text into a 2-D array (a dynamic-array / spill function).
+fn textsplit(_: &mut dyn Context, args: &[Value]) -> Value {
+    let text = match to_text(&args[0]) {
+        Ok(s) => s,
+        Err(e) => return Value::Error(e),
+    };
+    let col_delims = collect_delims(&args[1]);
+    let row_delims = args.get(2).map(collect_delims).unwrap_or_default();
+    let ignore_empty = matches!(args.get(3), Some(v) if matches!(crate::core::formula::coerce::to_bool(v), Ok(true)));
+    let ci = matches!(args.get(4), Some(v) if matches!(to_number(v), Ok(n) if n != 0.0));
+    let pad = args
+        .get(5)
+        .cloned()
+        .filter(|v| !matches!(v, Value::Empty))
+        .unwrap_or(Value::Error(CellError::NA));
+
+    if col_delims.is_empty() && row_delims.is_empty() {
+        return Value::Error(CellError::Value);
+    }
+
+    // Rows first (by row delimiters), then cells (by column delimiters).
+    let row_strs: Vec<String> = if row_delims.is_empty() {
+        vec![text]
+    } else {
+        split_on_any(&text, &row_delims, ci)
+    };
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    for rs in row_strs {
+        let mut cells: Vec<String> = split_on_any(&rs, &col_delims, ci);
+        if ignore_empty {
+            cells.retain(|c| !c.is_empty());
+        }
+        if ignore_empty && cells.is_empty() {
+            continue;
+        }
+        rows.push(cells.into_iter().map(Value::Text).collect());
+    }
+    if rows.is_empty() {
+        return Value::Error(CellError::Calc);
+    }
+    let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let nrows = rows.len();
+    let mut data = Vec::with_capacity(nrows * ncols);
+    for row in rows {
+        let len = row.len();
+        for v in row {
+            data.push(v);
+        }
+        for _ in len..ncols {
+            data.push(pad.clone());
+        }
+    }
+    Value::Array(Array::new(nrows, ncols, data))
+}
+
 fn textafter(_: &mut dyn Context, args: &[Value]) -> Value {
     let text = match to_text(&args[0]) {
         Ok(s) => s,

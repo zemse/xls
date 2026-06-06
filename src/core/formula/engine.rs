@@ -12,10 +12,14 @@ use super::functions::Registry;
 use super::parse;
 use super::value::Value;
 use crate::core::error::CellError;
-use crate::core::model::{Cell, Workbook};
+use crate::core::model::{Cell, Spill, Workbook};
+use crate::core::value::CellValue;
 
 /// A cell coordinate including its sheet.
 pub type Coord = (usize, u32, u32);
+
+/// A within-sheet (row, col) coordinate.
+type Coord2 = (u32, u32);
 
 /// A resolved range of cells (for dependency overlap tests).
 #[derive(Clone, Copy)]
@@ -186,27 +190,82 @@ impl Engine {
         };
 
         // 5. Evaluate in topo order, writing cached values immediately so that
-        //    dependents observe fresh precedents.
+        //    dependents observe fresh precedents. Array / multi-cell-range
+        //    results *spill* into neighboring cells.
+        //
+        //    Spilled cells are not formula cells, so a formula that reads one is
+        //    not linked to the spill's anchor in the dependency graph. We resolve
+        //    that by iterating: each pass reads the previous pass's spills and
+        //    rebuilds them, converging (usually in 1–2 passes) once the spill set
+        //    is stable. Reads during a pass see the prior pass's spills, so the
+        //    fixpoint doesn't depend on intra-pass evaluation order.
         let (now, today) = now_today(wb);
-        for &node in &order {
-            let (coord, ast) = &formulas[node];
-            let (si, row, col) = *coord;
-            let value = {
-                let mut ev = Evaluator::new(
-                    wb,
-                    &self.registry,
-                    CellRef {
-                        sheet: si,
-                        row,
-                        col,
-                    },
-                    now,
-                    today,
-                );
-                ev.eval(ast)
-            };
-            write_cached(wb, si, row, col, value.to_cell_value());
-            report.evaluated += 1;
+        const MAX_PASSES: usize = 12;
+        for _ in 0..MAX_PASSES {
+            let mut new_spills: HashMap<usize, std::collections::BTreeMap<Coord2, Spill>> =
+                HashMap::new();
+            report.evaluated = 0;
+            for &node in &order {
+                let (coord, ast) = &formulas[node];
+                let (si, row, col) = *coord;
+                let value = {
+                    let mut ev = Evaluator::new(
+                        wb,
+                        &self.registry,
+                        CellRef {
+                            sheet: si,
+                            row,
+                            col,
+                        },
+                        now,
+                        today,
+                    );
+                    ev.eval(ast)
+                };
+                report.evaluated += 1;
+
+                // Decide whether this result is a dynamic array that spills.
+                let spill = as_spill_payload(&value);
+                match spill {
+                    Some((rows, cols)) if rows * cols > 1 => {
+                        let sheet_spills = new_spills.entry(si).or_default();
+                        if spill_fits(wb, si, row, col, rows, cols, sheet_spills) {
+                            let values = spill_values(wb, &value, rows, cols);
+                            let top_left = values.first().cloned().unwrap_or_default();
+                            write_cached(wb, si, row, col, top_left);
+                            sheet_spills.insert((row, col), Spill { rows, cols, values });
+                        } else {
+                            write_cached(wb, si, row, col, CellValue::Error(CellError::Spill));
+                        }
+                    }
+                    _ => {
+                        // A bare single-cell reference result (`=A1`) derefs to
+                        // the referenced cell's value; everything else is scalar.
+                        let scalar = match &value {
+                            Value::Ref(r) if r.is_single() => wb
+                                .sheets
+                                .get(r.sheet)
+                                .map(|s| s.value(r.start_row, r.start_col))
+                                .unwrap_or_default(),
+                            other => other.to_cell_value(),
+                        };
+                        write_cached(wb, si, row, col, scalar);
+                    }
+                }
+            }
+
+            // Commit the new spill regions; stop when they stop changing.
+            let mut changed = false;
+            for si in 0..wb.sheets.len() {
+                let ns = new_spills.remove(&si).unwrap_or_default();
+                if wb.sheets[si].spills != ns {
+                    changed = true;
+                    wb.sheets[si].spills = ns;
+                }
+            }
+            if !changed {
+                break;
+            }
         }
 
         // 6. Circular cells: store a circular error so it is visible.
@@ -227,18 +286,83 @@ impl Engine {
     }
 }
 
-fn write_cached(
-    wb: &mut Workbook,
-    si: usize,
-    row: u32,
-    col: u32,
-    value: crate::core::value::CellValue,
-) {
+fn write_cached(wb: &mut Workbook, si: usize, row: u32, col: u32, value: CellValue) {
     if let Some(sheet) = wb.sheets.get_mut(si)
         && let Some(Cell::Formula { cached, .. }) = sheet.cells.get_mut(&(row, col))
     {
         *cached = value;
     }
+}
+
+/// If `value` is a dynamic array (an array, or a multi-cell range reference),
+/// return its `(rows, cols)`; otherwise `None` (it's a scalar).
+fn as_spill_payload(value: &Value) -> Option<(u32, u32)> {
+    match value {
+        Value::Array(a) => Some((a.rows as u32, a.cols as u32)),
+        Value::Ref(r) if !r.is_single() => Some((r.rows(), r.cols())),
+        _ => None,
+    }
+}
+
+/// Materialize a dynamic-array result into row-major scalar cell values.
+fn spill_values(wb: &Workbook, value: &Value, rows: u32, cols: u32) -> Vec<CellValue> {
+    match value {
+        Value::Array(a) => a.data.iter().map(|v| v.to_cell_value()).collect(),
+        Value::Ref(r) => {
+            let mut out = Vec::with_capacity((rows as usize) * (cols as usize));
+            for (rr, cc) in r.iter() {
+                out.push(
+                    wb.sheets
+                        .get(r.sheet)
+                        .map(|s| s.value(rr, cc))
+                        .unwrap_or_default(),
+                );
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// True if a `rows×cols` spill anchored at (row, col) can be placed: every
+/// non-anchor target cell is empty and not already claimed by another spill in
+/// this pass. Oversized spills are rejected to bound memory.
+fn spill_fits(
+    wb: &Workbook,
+    si: usize,
+    row: u32,
+    col: u32,
+    rows: u32,
+    cols: u32,
+    pass_spills: &std::collections::BTreeMap<Coord2, Spill>,
+) -> bool {
+    if (rows as u64) * (cols as u64) > 1_048_576 {
+        return false;
+    }
+    let Some(sheet) = wb.sheets.get(si) else {
+        return false;
+    };
+    for dr in 0..rows {
+        for dc in 0..cols {
+            if dr == 0 && dc == 0 {
+                continue; // the anchor holds the formula itself
+            }
+            let (Some(tr), Some(tc)) = (row.checked_add(dr), col.checked_add(dc)) else {
+                return false;
+            };
+            if let Some(cell) = sheet.cells.get(&(tr, tc))
+                && !cell.is_empty()
+            {
+                return false; // would overwrite real data
+            }
+            for (&(ar, ac), sp) in pass_spills {
+                if tr >= ar && tr < ar + sp.rows && tc >= ac && tc < ac + sp.cols {
+                    return false; // collides with another spill this pass
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Walk an AST collecting all referenced ranges, resolving sheet names against
@@ -359,6 +483,56 @@ mod tests {
         assert_eq!(v(&mut eng, "=ROW(A1)"), CellValue::Number(1.0));
         assert_eq!(v(&mut eng, "=COLUMN(B1)"), CellValue::Number(2.0));
         assert_eq!(v(&mut eng, "=ISREF(A1)"), CellValue::Bool(true));
+    }
+
+    #[test]
+    fn dynamic_array_spills() {
+        use crate::core::value::CellValue;
+        let mut wb = Workbook::new();
+        {
+            let s = wb.sheet_mut(0).unwrap();
+            s.set_a1("A1", Cell::Number(3.0));
+            s.set_a1("A2", Cell::Number(1.0));
+            s.set_a1("A3", Cell::Number(2.0));
+        }
+        set_formula(&mut wb, "C1", "=SORT(A1:A3)");
+        let mut eng = Engine::new();
+        eng.recalc(&mut wb);
+        let s = wb.sheet_mut(0).unwrap();
+        // Anchor holds the top-left; C2/C3 are spilled (not real cells).
+        assert_eq!(s.value(0, 2), CellValue::Number(1.0));
+        assert_eq!(s.value(1, 2), CellValue::Number(2.0));
+        assert_eq!(s.value(2, 2), CellValue::Number(3.0));
+        assert!(s.get(1, 2).is_none(), "spilled cell is not a real cell");
+        // A formula reading a spilled cell sees its value (converges over passes).
+        // (set after the spill exists, then recalc again)
+        set_formula(&mut wb, "E1", "=C3");
+        eng.recalc(&mut wb);
+        assert_eq!(wb.sheet_mut(0).unwrap().value(0, 4), CellValue::Number(3.0));
+    }
+
+    #[test]
+    fn spill_blocked_by_obstruction() {
+        use crate::core::value::CellValue;
+        let mut wb = Workbook::new();
+        {
+            let s = wb.sheet_mut(0).unwrap();
+            s.set_a1("A1", Cell::Number(3.0));
+            s.set_a1("A2", Cell::Number(1.0));
+            s.set_a1("C2", Cell::Text("blocker".into())); // sits in the spill path
+        }
+        set_formula(&mut wb, "C1", "=SORT(A1:A2)");
+        let mut eng = Engine::new();
+        eng.recalc(&mut wb);
+        // The anchor reports #SPILL! and nothing spills over the blocker.
+        assert_eq!(
+            wb.sheet_mut(0).unwrap().value(0, 2),
+            CellValue::Error(CellError::Spill)
+        );
+        assert_eq!(
+            wb.sheet_mut(0).unwrap().value(1, 2),
+            CellValue::Text("blocker".into())
+        );
     }
 
     #[test]

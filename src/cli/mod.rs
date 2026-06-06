@@ -1083,23 +1083,29 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
 /// Open a workbook from a file path or from stdin (when `path == "-"`),
 /// decrypting with `password` if the file is password-protected.
+///
+/// Recalculates on open when the workbook contains formulas, so cached values
+/// are fresh and **dynamic-array results spill** (spill regions are derived
+/// state that isn't persisted — they're rebuilt by recalc, like Excel's
+/// calculate-on-load).
 fn open_file_or_stdin(path: &str, password: Option<&str>) -> anyhow::Result<Workbook> {
-    if path == "-" {
+    let mut wb = if path == "-" {
         // Must be piped — bail out with a clear error if it's a terminal.
         if std::io::stdin().is_terminal() {
             anyhow::bail!("stdin is a terminal; pipe CSV data or provide a file path");
         }
-        let wb = core::csv::read_csv(
+        core::csv::read_csv(
             std::io::stdin().lock(),
             &core::csv::CsvReadOptions {
                 sheet_name: "Sheet1".to_string(),
                 ..Default::default()
             },
-        )?;
-        Ok(wb)
+        )?
     } else {
-        Ok(core::open_path_with_password(Path::new(path), password)?)
-    }
+        core::open_path_with_password(Path::new(path), password)?
+    };
+    recalc_if_formulas(&mut wb);
+    Ok(wb)
 }
 
 /// Save a workbook back to `file` after a mutating command, honoring the

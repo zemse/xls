@@ -4,7 +4,7 @@ use super::{Criteria, Registry, VARIADIC, collect_numbers};
 use crate::core::error::CellError;
 use crate::core::formula::coerce::to_number;
 use crate::core::formula::context::Context;
-use crate::core::formula::value::Value;
+use crate::core::formula::value::{Array, Value};
 
 // ---------------------------------------------------------------------------
 // Registration
@@ -35,6 +35,7 @@ pub fn register(r: &mut Registry) {
     // Order statistics
     r.add("MEDIAN", 1, VARIADIC, false, median);
     r.add("MODE.SNGL", 1, VARIADIC, false, mode_sngl);
+    r.add("MODE.MULT", 1, VARIADIC, false, mode_mult);
     r.add("LARGE", 2, 2, false, large);
     r.add("SMALL", 2, 2, false, small);
 
@@ -646,6 +647,34 @@ fn median(ctx: &mut dyn Context, args: &[Value]) -> Value {
         }
         Err(e) => Value::Error(e),
     }
+}
+
+/// MODE.MULT — all most-frequent values as a vertical (spilled) array.
+fn mode_mult(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let ns = match collect_numbers(ctx, args, false) {
+        Ok(ns) => ns,
+        Err(e) => return Value::Error(e),
+    };
+    if ns.is_empty() {
+        return Value::Error(CellError::NA);
+    }
+    // Highest frequency across all values.
+    let freq = |x: f64| ns.iter().filter(|&&y| y == x).count();
+    let best = ns.iter().map(|&x| freq(x)).max().unwrap_or(0);
+    if best < 2 {
+        return Value::Error(CellError::NA);
+    }
+    // All values at that frequency, in first-appearance order, de-duplicated.
+    let mut seen: Vec<f64> = Vec::new();
+    let mut out: Vec<Value> = Vec::new();
+    for &x in &ns {
+        if freq(x) == best && !seen.contains(&x) {
+            seen.push(x);
+            out.push(Value::Number(x));
+        }
+    }
+    let n = out.len();
+    Value::Array(Array::new(n, 1, out))
 }
 
 fn mode_sngl(ctx: &mut dyn Context, args: &[Value]) -> Value {

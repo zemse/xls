@@ -65,35 +65,35 @@ FUNCTIONS.md as it lands (definition-of-done = impl + coercion/errors + KAT +
 parity note, same as every other function)._
 
 ## Phase 1 — spill foundation (unblocks all `[DA]`)
-- [ ] **Spill model in the engine** — a single cell's formula may return an
+- [x] **Spill model in the engine** — a single cell's formula may return an
   array that *spills* into neighboring cells. Needs: a spill-range concept on
   the sheet (anchor cell owns the result; spilled cells are virtual/derived),
   `#SPILL!` on collision with non-empty cells, dependency tracking so edits to
   the source recalc the whole spill, and clearing the old spill region on
   recalc. `formula::value::Value::Array` already exists — this is the recalc +
   write-back + display plumbing around it (`engine.rs`, `model.rs`).
-- [ ] **CLI/TUI surfacing** — `set A1 '=SORT(B:B)'` writes the anchor + shows
+- [x] **CLI/TUI surfacing** — `set A1 '=SORT(B:B)'` writes the anchor + shows
   the spilled cells; `eval` already grids array results, so mostly the
   `set`/recalc/`get` path and the TUI render of a spill range.
 
 ## Phase 2 — `[DA]` functions (after spill lands)
 _★ priority order — **`SORT` first** (most-requested), then the filter/shape set._
-- [ ] ★ **`SORT`** — sort an array/range by column(s), asc/desc.
-- [ ] ★ **`SORTBY`** — sort an array by one or more key arrays.
-- [ ] ★ **`UNIQUE`** — distinct rows/values.
-- [ ] ★ **`FILTER`** — keep rows where a condition array is TRUE (the
+- [x] ★ **`SORT`** — sort an array/range by column(s), asc/desc.
+- [x] ★ **`SORTBY`** — sort an array by one or more key arrays.
+- [x] ★ **`UNIQUE`** — distinct rows/values.
+- [x] ★ **`FILTER`** — keep rows where a condition array is TRUE (the
   "keep rows where col A is a number" case; pairs with `eval`'s grid output).
-- [ ] **`SEQUENCE`** — generate a rows×cols number sequence.
-- [ ] **`RANDARRAY`** — random array (register volatile).
-- [ ] **`VSTACK` / `HSTACK`** — stack arrays vertically / horizontally.
-- [ ] **`TAKE` / `DROP`** — take/drop first/last rows or columns.
-- [ ] **`CHOOSEROWS` / `CHOOSECOLS`** — pick rows/columns by index.
-- [ ] **`TOROW` / `TOCOL`** — flatten an array to a single row/column.
-- [ ] **`WRAPROWS` / `WRAPCOLS`** — wrap a vector into a 2-D array.
-- [ ] **`EXPAND`** — pad an array to a target size.
-- [ ] **`TRIMRANGE`** — trim blank leading/trailing rows/cols.
-- [ ] **`TEXTSPLIT`** — split text into an array by delimiters (Text category).
-- [ ] **`MODE.MULT`** — all modes as a spilled array (Statistical category).
+- [x] **`SEQUENCE`** — generate a rows×cols number sequence.
+- [x] **`RANDARRAY`** — random array (register volatile).
+- [x] **`VSTACK` / `HSTACK`** — stack arrays vertically / horizontally.
+- [x] **`TAKE` / `DROP`** — take/drop first/last rows or columns.
+- [x] **`CHOOSEROWS` / `CHOOSECOLS`** — pick rows/columns by index.
+- [x] **`TOROW` / `TOCOL`** — flatten an array to a single row/column.
+- [x] **`WRAPROWS` / `WRAPCOLS`** — wrap a vector into a 2-D array.
+- [x] **`EXPAND`** — pad an array to a target size.
+- [x] **`TRIMRANGE`** — trim blank leading/trailing rows/cols.
+- [x] **`TEXTSPLIT`** — split text into an array by delimiters (Text category).
+- [x] **`MODE.MULT`** — all modes as a spilled array (Statistical category).
 
 ## Phase 3 — `[LAMBDA]` (closures + iteration)
 - [ ] **First-class function values** — a `LAMBDA` value flowing through

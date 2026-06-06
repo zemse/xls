@@ -109,6 +109,18 @@ pub struct OpaquePart {
     pub data: Vec<u8>,
 }
 
+/// A spilled dynamic-array result, owned by the anchor cell (top-left). The
+/// anchor is a real formula cell whose cached value is the top-left element;
+/// the remaining region cells are *derived* (not stored in `cells`) and read
+/// from here. Spills are recomputed on every recalc, never persisted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spill {
+    pub rows: u32,
+    pub cols: u32,
+    /// Row-major values, length `rows * cols` (index 0 is the anchor).
+    pub values: Vec<CellValue>,
+}
+
 /// One worksheet.
 #[derive(Debug, Clone)]
 pub struct Sheet {
@@ -127,6 +139,9 @@ pub struct Sheet {
     pub default_row_height: f64,
     /// Sheet-scoped opaque parts (drawings, etc.).
     pub opaque: Vec<OpaquePart>,
+    /// Live dynamic-array spill regions, keyed by anchor cell. Derived state,
+    /// rebuilt by recalc; not saved.
+    pub spills: BTreeMap<(u32, u32), Spill>,
 }
 
 impl Sheet {
@@ -143,7 +158,25 @@ impl Sheet {
             default_col_width: 8.43,
             default_row_height: 15.0,
             opaque: Vec::new(),
+            spills: BTreeMap::new(),
         }
+    }
+
+    /// The spilled value at (row, col), if a spill region (other than its own
+    /// anchor cell) covers it. The anchor cell itself is a real formula cell.
+    pub fn spilled_at(&self, row: u32, col: u32) -> Option<&CellValue> {
+        for (&(ar, ac), sp) in &self.spills {
+            if row >= ar && row < ar + sp.rows && col >= ac && col < ac + sp.cols {
+                let idx = ((row - ar) * sp.cols + (col - ac)) as usize;
+                return sp.values.get(idx);
+            }
+        }
+        None
+    }
+
+    /// Remove all spill regions (recalc rebuilds them).
+    pub fn clear_spills(&mut self) {
+        self.spills.clear();
     }
 
     pub fn get(&self, row: u32, col: u32) -> Option<&Cell> {
@@ -182,9 +215,15 @@ impl Sheet {
     }
 
     pub fn value(&self, row: u32, col: u32) -> CellValue {
-        self.get(row, col)
-            .map(Cell::value)
-            .unwrap_or(CellValue::Empty)
+        // A real cell (incl. a spill anchor's formula) wins; otherwise a
+        // dynamic-array spill region may cover this position.
+        if let Some(cell) = self.get(row, col) {
+            return cell.value();
+        }
+        if let Some(v) = self.spilled_at(row, col) {
+            return v.clone();
+        }
+        CellValue::Empty
     }
 
     /// The used range as `(max_row, max_col)` exclusive bounds (0,0 if empty).
@@ -194,6 +233,11 @@ impl Sheet {
         for &(r, c) in self.cells.keys().chain(self.styles.keys()) {
             max_row = max_row.max(r + 1);
             max_col = max_col.max(c + 1);
+        }
+        // Include spilled regions so they're visible to readers/exporters.
+        for (&(ar, ac), sp) in &self.spills {
+            max_row = max_row.max(ar + sp.rows);
+            max_col = max_col.max(ac + sp.cols);
         }
         (max_row, max_col)
     }
