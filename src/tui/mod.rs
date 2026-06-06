@@ -242,7 +242,7 @@ fn handle_key_normal(app: &mut App, editor: &mut Editor, key: KeyEvent) {
         KeyCode::Char('>') if !ext => app.next_sheet(1),
         KeyCode::Char('<') if !ext => app.next_sheet(-1),
         // Start editing.
-        KeyCode::F(2) => start_edit(app, editor, None),
+        KeyCode::F(2) => start_edit(app, editor),
         // Repeat last find (F3 forward, Shift+F3 backward).
         KeyCode::F(3) => {
             let q = app.last_find.clone();
@@ -254,9 +254,11 @@ fn handle_key_normal(app: &mut App, editor: &mut Editor, key: KeyEvent) {
         }
         KeyCode::Char(':') => open_dialog(app, editor, Dialog::Command, ""),
         KeyCode::F(5) => open_dialog(app, editor, Dialog::GoTo, ""),
-        KeyCode::Char(c) if !ctrl(&key) => {
-            // Printable char seeds a fresh edit.
-            start_edit(app, editor, Some(c));
+        KeyCode::Char(_) if !ctrl(&key) => {
+            // Typing edits the existing content (caret at end), inserting the
+            // character — it does not replace the cell. Use Del to clear first.
+            start_edit(app, editor);
+            editor.input(key);
         }
         _ => {}
     }
@@ -491,10 +493,9 @@ fn handle_mouse(app: &mut App, editor: &mut Editor, m: MouseEvent) {
             }
             if let Some((r, c)) = hit_cell(app, m.column, m.row) {
                 app.move_to(r, c, false);
-                // Double-click edits the cell in place (keeping its content),
-                // unlike typing which overwrites.
+                // Double-click also enters edit mode on the cell.
                 if !was_edit && app.register_click(r, c) {
-                    start_edit(app, editor, None);
+                    start_edit(app, editor);
                 }
             }
         }
@@ -546,11 +547,11 @@ fn hit_cell(app: &App, col: u16, row: u16) -> Option<(u32, u32)> {
 // Helpers tying state + editor together
 // ---------------------------------------------------------------------------
 
-fn start_edit(app: &mut App, editor: &mut Editor, seed_char: Option<char>) {
-    let seed = match seed_char {
-        Some(c) => c.to_string(),
-        None => parse::edit_seed(app.sheet().get(app.cursor_row, app.cursor_col)),
-    };
+/// Enter edit mode seeded with the active cell's existing content (caret at the
+/// end). Typing then extends the content rather than replacing it; use Del to
+/// clear a cell first if you want to start from scratch.
+fn start_edit(app: &mut App, editor: &mut Editor) {
+    let seed = parse::edit_seed(app.sheet().get(app.cursor_row, app.cursor_col));
     *editor = Editor::new(&seed);
     editor.set_style(theme::editor());
     app.mode = Mode::Edit;
