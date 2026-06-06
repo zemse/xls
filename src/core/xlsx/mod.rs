@@ -6,19 +6,26 @@
 use crate::core::error::Result;
 use crate::core::model::Workbook;
 
+mod crypto;
 mod reader;
 mod shared_strings;
 mod styles;
 mod writer;
 mod xmlutil;
 
-pub use reader::read;
+pub use reader::{read, read_with_password};
 pub use writer::write;
 
 /// Read an XLSX workbook from a path.
 pub fn read_path(path: &std::path::Path) -> Result<Workbook> {
+    read_path_with_password(path, None)
+}
+
+/// Read an XLSX workbook from a path, decrypting with `password` if it is a
+/// password-protected (MS-OFFCRYPTO) file.
+pub fn read_path_with_password(path: &std::path::Path, password: Option<&str>) -> Result<Workbook> {
     let file = std::fs::File::open(path)?;
-    read(file)
+    read_with_password(file, password)
 }
 
 /// Write a workbook to an XLSX file at `path`.

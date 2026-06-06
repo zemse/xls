@@ -24,6 +24,10 @@ struct Cli {
 
     /// A file to open in the interactive TUI (when no subcommand is given).
     file: Option<String>,
+
+    /// Password for an encrypted (password-protected) workbook.
+    #[arg(long, short = 'p', global = true)]
+    password: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -295,10 +299,16 @@ pub fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
-    match cli.command {
+    let Cli {
+        command,
+        file: top_file,
+        password,
+    } = cli;
+    let password = password.as_deref();
+    match command {
         // ── open ────────────────────────────────────────────────────────────
         Some(Command::Open { file }) => {
-            let wb = open_file_or_stdin(&file)?;
+            let wb = open_file_or_stdin(&file, password)?;
             #[cfg(feature = "tui")]
             {
                 crate::tui::run(wb)?;
@@ -313,14 +323,14 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
         // ── info ─────────────────────────────────────────────────────────────
         Some(Command::Info { file }) => {
-            let wb = open_file_or_stdin(&file)?;
+            let wb = open_file_or_stdin(&file, password)?;
             cmd_info(&wb, &file);
             Ok(ExitCode::SUCCESS)
         }
 
         // ── get ──────────────────────────────────────────────────────────────
         Some(Command::Get { file, cell }) => {
-            let wb = open_file_or_stdin(&file)?;
+            let wb = open_file_or_stdin(&file, password)?;
             let result = cmd_get(&wb, &cell)?;
             println!("{result}");
             Ok(ExitCode::SUCCESS)
@@ -328,15 +338,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
         // ── set ──────────────────────────────────────────────────────────────
         Some(Command::Set { file, cell, value }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_set(&mut wb, &cell, &value)?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
 
         // ── eval ─────────────────────────────────────────────────────────────
         Some(Command::Eval { file, formula, at }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             let result = cmd_eval(&mut wb, &formula, at.as_deref())?;
             println!("{result}");
             Ok(ExitCode::SUCCESS)
@@ -349,7 +359,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             sheet,
             out,
         }) => {
-            let wb = open_file_or_stdin(&file)?;
+            let wb = open_file_or_stdin(&file, password)?;
             cmd_export(&wb, &file, format, sheet.as_deref(), out.as_deref())?;
             Ok(ExitCode::SUCCESS)
         }
@@ -362,8 +372,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
         // ── diff ─────────────────────────────────────────────────────────────
         Some(Command::Diff { file1, file2 }) => {
-            let wb1 = open_file_or_stdin(&file1)?;
-            let wb2 = open_file_or_stdin(&file2)?;
+            let wb1 = open_file_or_stdin(&file1, password)?;
+            let wb2 = open_file_or_stdin(&file2, password)?;
             let has_diffs = cmd_diff(&wb1, &wb2);
             if has_diffs {
                 Ok(ExitCode::FAILURE)
@@ -374,9 +384,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
         // ── mutating commands ────────────────────────────────────────────────
         Some(Command::Clear { file, range, sheet }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_clear(&mut wb, &range, sheet.as_deref())?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Fill {
@@ -385,9 +395,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             value,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_fill(&mut wb, &range, &value, sheet.as_deref())?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Copy {
@@ -396,9 +406,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             dest,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_copy_move(&mut wb, &src, &dest, sheet.as_deref(), false)?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Move {
@@ -407,9 +417,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             dest,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_copy_move(&mut wb, &src, &dest, sheet.as_deref(), true)?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::InsertRow {
@@ -418,10 +428,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             count,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             let at = one_based_to_index(row)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.insert_rows(at, count))?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::DeleteRow {
@@ -430,10 +440,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             count,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             let at = one_based_to_index(row)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.delete_rows(at, count))?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::InsertCol {
@@ -442,10 +452,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             count,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             let at = parse_column(&col)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.insert_cols(at, count))?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::DeleteCol {
@@ -454,20 +464,20 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             count,
             sheet,
         }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             let at = parse_column(&col)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.delete_cols(at, count))?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::ToNumber { file, range, sheet }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             let rng = parse_range(&wb, &range)?;
             let mut n = 0;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| {
                 n = s.coerce_text_to_numbers(rng)
             })?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             println!("Converted {n} text cell(s) to numbers");
             Ok(ExitCode::SUCCESS)
         }
@@ -479,21 +489,21 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::AddSheet { file, name }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_add_sheet(&mut wb, &name)?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::DeleteSheet { file, name }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_delete_sheet(&mut wb, &name)?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::RenameSheet { file, old, new }) => {
-            let mut wb = open_file_or_stdin(&file)?;
+            let mut wb = open_file_or_stdin(&file, password)?;
             cmd_rename_sheet(&mut wb, &old, &new)?;
-            core::save_path(&wb, Path::new(&file))?;
+            save_after_edit(&wb, &file, password)?;
             Ok(ExitCode::SUCCESS)
         }
 
@@ -501,15 +511,15 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         None => {
             #[cfg(feature = "tui")]
             {
-                if let Some(file) = cli.file {
-                    let wb = open_file_or_stdin(&file)?;
+                if let Some(file) = top_file {
+                    let wb = open_file_or_stdin(&file, password)?;
                     crate::tui::run(wb)?;
                     return Ok(ExitCode::SUCCESS);
                 }
             }
             #[cfg(not(feature = "tui"))]
             {
-                if let Some(file) = &cli.file {
+                if let Some(file) = &top_file {
                     let wb = open_file_or_stdin(file)?;
                     cmd_info(&wb, file);
                     return Ok(ExitCode::SUCCESS);
@@ -523,8 +533,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 
 // ─── Command implementations ─────────────────────────────────────────────────
 
-/// Open a workbook from a file path or from stdin (when `path == "-"`).
-fn open_file_or_stdin(path: &str) -> anyhow::Result<Workbook> {
+/// Open a workbook from a file path or from stdin (when `path == "-"`),
+/// decrypting with `password` if the file is password-protected.
+fn open_file_or_stdin(path: &str, password: Option<&str>) -> anyhow::Result<Workbook> {
     if path == "-" {
         // Must be piped — bail out with a clear error if it's a terminal.
         if std::io::stdin().is_terminal() {
@@ -539,8 +550,22 @@ fn open_file_or_stdin(path: &str) -> anyhow::Result<Workbook> {
         )?;
         Ok(wb)
     } else {
-        Ok(core::open_path(Path::new(path))?)
+        Ok(core::open_path_with_password(Path::new(path), password)?)
     }
+}
+
+/// Save a workbook back to `file` after a mutating command. Warns if the source
+/// was decrypted with a password, since we cannot re-encrypt — the saved file
+/// would be unprotected.
+fn save_after_edit(wb: &Workbook, file: &str, password: Option<&str>) -> anyhow::Result<()> {
+    if password.is_some() {
+        eprintln!(
+            "warning: '{file}' was opened with a password; saving writes an \
+             UNENCRYPTED file (re-encryption is not supported)"
+        );
+    }
+    core::save_path(wb, Path::new(file))?;
+    Ok(())
 }
 
 /// Print workbook metadata to stdout.

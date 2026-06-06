@@ -26,6 +26,10 @@ tui = ["dep:ratatui", "dep:crossterm", "dep:tui-textarea", "dep:arboard", "dep:u
 quick-xml = "0.37"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 cfb = "0.14"
+# Decrypt password-protected (MS-OFFCRYPTO) workbooks: ECMA-376 agile + standard.
+aes = "0.8"
+sha1 = "0.10"
+sha2 = "0.10"
 csv = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 encoding_rs = "0.8"

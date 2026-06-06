@@ -40,6 +40,11 @@ A \fIFILE\fR of \fB-\fR reads CSV from standard input, e.g.
 \fBcat data.csv | xls eval - '=SUM(A:A)'\fR.
 .SH OPTIONS
 .TP
+.B \-p, \-\-password \fIPASSWORD\fR
+Decrypt a password\-protected workbook (ECMA\-376 agile or standard encryption).
+Without it, an encrypted file is reported with its scheme. Accepted by any
+subcommand. Editing an encrypted file and saving writes an unencrypted copy.
+.TP
 .B \-h, \-\-help
 Print help.
 .TP

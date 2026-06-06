@@ -125,8 +125,11 @@ pub enum Error {
     #[error("XML error: {0}")]
     Xml(String),
 
-    #[error("file is password-protected ({0}); decryption is not supported")]
-    PasswordProtected(&'static str),
+    #[error("file is password-protected ({0}); supply a password to decrypt")]
+    PasswordProtected(String),
+
+    #[error("incorrect password (decryption produced invalid data)")]
+    WrongPassword,
 
     #[error("unsupported feature: {0}")]
     Unsupported(String),

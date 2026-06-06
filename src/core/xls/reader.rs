@@ -124,7 +124,9 @@ fn parse_workbook_stream(buf: &[u8]) -> Result<Workbook> {
         match rec.typ {
             biff::EOF => break,
             biff::FILEPASS => {
-                return Err(Error::PasswordProtected("xls"));
+                return Err(Error::PasswordProtected(
+                    "legacy XLS (BIFF8) RC4/XOR encryption; not supported".to_string(),
+                ));
             }
             biff::DATEMODE if rec.data.len() >= 2 && biff::u16le(&rec.data, 0) == 1 => {
                 globals.date_system = DateSystem::Date1904;

@@ -73,7 +73,17 @@ xls import data.csv --into book.xlsx # add a CSV as a sheet
 xls open book.xlsx                    # launch the interactive TUI
 
 cat data.csv | xls eval - '=SUM(A:A)' # read CSV from stdin with `-`
+
+# Password-protected (encrypted) workbooks
+xls info statement.xlsx              # without -p: reports the encryption scheme
+xls get statement.xlsx B5 -p secret  # decrypt in-memory with --password / -p
 ```
+
+`--password`/`-p` is a global flag accepted by any command. Without it, an
+encrypted file is reported with its scheme (e.g. *ECMA-376 agile encryption:
+AES-128-CBC, SHA1*) instead of opening. Mutating an encrypted file and saving
+writes an **unencrypted** copy (re-encryption is not supported), and prints a
+warning.
 
 Run `xls --help` for the full reference and `xls <cmd> --help` per subcommand.
 
@@ -159,7 +169,9 @@ by Microsoft category, each with known-answer tests — see
 | XLS (BIFF8) | ✅ | ✅ | the only pure-Rust BIFF8 **writer**; formulas stored as cached values |
 | CSV / TSV | ✅ | ✅ | delimiter auto-detection, BOM handling, `encoding_rs` transcoding, type inference |
 
-Password-protected files are detected and reported (decryption is out of scope).
+Password-protected files are decrypted with `--password` (ECMA-376 agile and
+standard encryption — AES with SHA-1/256/384/512); legacy binary RC4/XOR and the
+rare "extensible" scheme are detected and named but not decrypted.
 
 ## Building & testing
 

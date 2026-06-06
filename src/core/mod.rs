@@ -59,6 +59,13 @@ impl Format {
 
 /// Open a spreadsheet file, dispatching on its extension (then magic bytes).
 pub fn open_path(path: &Path) -> Result<Workbook> {
+    open_path_with_password(path, None)
+}
+
+/// Open a spreadsheet file, decrypting with `password` if it is a
+/// password-protected (MS-OFFCRYPTO) XLSX. For unencrypted files the password
+/// is ignored.
+pub fn open_path_with_password(path: &Path, password: Option<&str>) -> Result<Workbook> {
     let fmt = match Format::from_path(path) {
         Some(f) => f,
         None => {
@@ -75,7 +82,7 @@ pub fn open_path(path: &Path) -> Result<Workbook> {
     // and on-disk fidelity — are preserved. Use `to-number` to convert them
     // permanently.
     match fmt {
-        Format::Xlsx => xlsx::read_path(path),
+        Format::Xlsx => xlsx::read_path_with_password(path, password),
         Format::Xls => xls::read_path(path),
         Format::Csv => {
             let f = std::fs::File::open(path)?;

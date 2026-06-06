@@ -1,7 +1,7 @@
 //! XLSX (OOXML SpreadsheetML) reader.
 
 use std::collections::HashMap;
-use std::io::{Read, Seek};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -36,6 +36,39 @@ fn is_known_part(name: &str) -> bool {
 
 /// Read an XLSX workbook from any seekable reader.
 pub fn read<R: Read + Seek>(reader: R) -> Result<Workbook> {
+    read_with_password(reader, None)
+}
+
+/// Read an XLSX workbook, transparently decrypting a password-protected
+/// (MS-OFFCRYPTO) file when `password` is supplied.
+///
+/// A plain `.xlsx` is a ZIP. A password-protected one is an OLE2/CFB container
+/// holding the real ZIP encrypted in an `EncryptedPackage` stream; we detect
+/// that by magic bytes and decrypt before parsing.
+pub fn read_with_password<R: Read + Seek>(
+    mut reader: R,
+    password: Option<&str>,
+) -> Result<Workbook> {
+    let mut magic = [0u8; 8];
+    let n = reader.read(&mut magic)?;
+    reader.seek(SeekFrom::Start(0))?;
+
+    if crate::core::xls::looks_like_cfb(&magic[..n]) {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes)?;
+        let scheme = super::crypto::describe_scheme(&bytes)?;
+        let Some(pw) = password else {
+            return Err(Error::PasswordProtected(scheme));
+        };
+        let inner = super::crypto::decrypt(bytes, pw)?;
+        return read_zip(Cursor::new(inner));
+    }
+
+    read_zip(reader)
+}
+
+/// Parse a plain (unencrypted) XLSX ZIP from a seekable reader.
+fn read_zip<R: Read + Seek>(reader: R) -> Result<Workbook> {
     let mut archive = match zip::ZipArchive::new(reader) {
         Ok(a) => a,
         Err(e) => return Err(Error::Zip(e.to_string())),
@@ -54,13 +87,16 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<Workbook> {
         parts.insert(name, data);
     }
 
-    // Encryption detection: an OLE/CFB container or an EncryptedPackage stream.
+    // Fallback encryption detection (a stray EncryptedPackage entry inside a
+    // ZIP). The common CFB-wrapped case is handled earlier in read_with_password.
     if parts.contains_key("EncryptedPackage")
         || parts
             .keys()
             .any(|k| k.eq_ignore_ascii_case("EncryptionInfo"))
     {
-        return Err(Error::PasswordProtected("xlsx"));
+        return Err(Error::PasswordProtected(
+            "ECMA-376 (EncryptedPackage)".to_string(),
+        ));
     }
 
     let workbook_xml = parts
