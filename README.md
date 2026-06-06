@@ -60,7 +60,7 @@ xls new book.xlsx                    # create an empty workbook
 xls set report.xlsx A1 '=SUM(B:B)'   # set a cell (formula/number/text), recalc, save
 xls clear report.xlsx A1:B10         # clear a range
 xls fill report.xlsx A1:A10 0        # set a whole range to one value
-xls to-number report.xlsx H1:H200    # convert "numbers stored as text" so SUM works
+xls to-number report.xlsx H1:H200    # force-convert any numeric text in a range
 xls copy report.xlsx A1:B3 D1        # copy a range to an anchor (move = copy+clear)
 xls insert-row report.xlsx 3 -n 2    # insert 2 blank rows before row 3
 xls delete-col report.xlsx C         # delete column C (letter or number)
@@ -76,6 +76,12 @@ cat data.csv | xls eval - '=SUM(A:A)' # read CSV from stdin with `-`
 ```
 
 Run `xls --help` for the full reference and `xls <cmd> --help` per subcommand.
+
+> **Numbers stored as text:** on open, text cells that are formatted numbers
+> (a thousands separator or decimal point, e.g. `6,000.00` / `1,51,302.63`) are
+> converted to real numbers so `SUM`/`AVERAGE` work and exports read correctly
+> in Excel. Bare-integer identifiers (`007`, ZIP/account numbers) and
+> non-numeric text are left untouched. This is in-memory only until you save.
 
 ## TUI
 
