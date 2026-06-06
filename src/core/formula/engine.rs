@@ -330,6 +330,38 @@ mod tests {
     }
 
     #[test]
+    fn scalar_functions_deref_single_cell_refs() {
+        // Regression: ABS/ISNUMBER/ISTEXT/N over a single-cell reference must see
+        // the cell's value, not the reference. Reference functions still see the
+        // reference. (See the "SUM gave zero / formula doesn't work" report — the
+        // data was text, but the IS*/scalar-fn deref bug was real.)
+        use crate::core::value::CellValue;
+        let mut wb = Workbook::new();
+        wb.sheet_mut(0).unwrap().set_a1("A1", Cell::Number(-5.0));
+        wb.sheet_mut(0)
+            .unwrap()
+            .set_a1("B1", Cell::Text("hi".into()));
+        let mut eng = Engine::new();
+        let at = CellRef {
+            sheet: 0,
+            row: 9,
+            col: 9,
+        };
+        let v = |eng: &mut Engine, f: &str| eng.eval_formula(&wb, at, f).to_cell_value();
+
+        assert_eq!(v(&mut eng, "=ABS(A1)"), CellValue::Number(5.0));
+        assert_eq!(v(&mut eng, "=ISNUMBER(A1)"), CellValue::Bool(true));
+        assert_eq!(v(&mut eng, "=ISTEXT(B1)"), CellValue::Bool(true));
+        assert_eq!(v(&mut eng, "=ISTEXT(A1)"), CellValue::Bool(false));
+        assert_eq!(v(&mut eng, "=N(A1)"), CellValue::Number(-5.0));
+        assert_eq!(v(&mut eng, "=SUM(A1)"), CellValue::Number(-5.0));
+        // Reference functions still receive the raw reference.
+        assert_eq!(v(&mut eng, "=ROW(A1)"), CellValue::Number(1.0));
+        assert_eq!(v(&mut eng, "=COLUMN(B1)"), CellValue::Number(2.0));
+        assert_eq!(v(&mut eng, "=ISREF(A1)"), CellValue::Bool(true));
+    }
+
+    #[test]
     fn detects_cycle() {
         let mut wb = Workbook::new();
         set_formula(&mut wb, "A1", "=A2+1");

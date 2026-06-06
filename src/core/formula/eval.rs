@@ -23,6 +23,28 @@ pub struct Evaluator<'a> {
 
 const MAX_DEPTH: u32 = 256;
 
+/// Functions that must receive raw reference arguments because they inspect a
+/// cell's location/identity/geometry rather than its value. Every other function
+/// has single-cell references dereferenced to scalars before it runs.
+fn wants_reference(name: &str) -> bool {
+    matches!(
+        name,
+        "ROW"
+            | "COLUMN"
+            | "ROWS"
+            | "COLUMNS"
+            | "AREAS"
+            | "OFFSET"
+            | "INDEX"
+            | "CELL"
+            | "SHEET"
+            | "SHEETS"
+            | "ISREF"
+            | "ISFORMULA"
+            | "FORMULATEXT"
+    )
+}
+
 impl<'a> Evaluator<'a> {
     pub fn new(
         wb: &'a Workbook,
@@ -309,6 +331,21 @@ impl<'a> Evaluator<'a> {
         let mut argv = Vec::with_capacity(args.len());
         for a in args {
             argv.push(self.eval(a));
+        }
+        // Most functions operate on values: a single-cell reference argument
+        // (e.g. ABS(A1), ISNUMBER(A1)) must be dereferenced to the cell's scalar
+        // value before the function runs. Range/aggregate functions are
+        // unaffected — they receive multi-cell refs (left intact) and `flatten`
+        // already accepts scalars. Functions that inspect a reference's location
+        // or identity (ROW, OFFSET, …) opt out via `wants_reference`.
+        if !wants_reference(&upper) {
+            for v in &mut argv {
+                if let Value::Ref(r) = v
+                    && r.is_single()
+                {
+                    *v = self.cell(r.sheet, r.start_row, r.start_col);
+                }
+            }
         }
         (entry.func)(self, &argv)
     }
