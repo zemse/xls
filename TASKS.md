@@ -13,48 +13,48 @@
 # headless / agent-pipeline reads
 _Motivation: when an agent reads an xlsx to feed another system (e.g. pushing a bank statement into Google Sheets), the current CLI forces a detour — `get` is single-cell and `export` only writes a file, so the only way to scan a grid is `export`→`.csv`→parse. Worse, CSV is **lossy**: it emits formatted text (`"2,00,000.00"`, `17/Mar/2026`, `04:05:50 PM`) so the agent must strip separators and re-parse dates, when the xlsx already stores the raw number and date serial. These tasks let `xls` be the read layer directly, no CSV intermediate._
 
-- [ ] **Range read to stdout** — `xls get <file> 'Sheet0!A1:J200'` should accept a range (not just one cell) and print it, with `--format table|csv|tsv|json`. This is the highest-leverage gap: today there is no "dump a range to stdout" at all.
-- [ ] **Raw / unformatted mode** — `--raw` on `get`/`eval`/`export`: emit stored values, not display text — numbers without thousands separators, booleans as `true`/`false`, dates as serial or ISO via `--dates iso|serial`. Mirrors the Sheets API `UNFORMATTED_VALUE`. Eliminates comma-stripping and AM/PM→24h re-parsing downstream.
-- [ ] **JSON records output** — `xls get <file> 'A1:J200' --format json --header` returns an array of objects keyed by the header row, so callers skip manual column-index mapping (`r[6]`=remarks, …).
-- [ ] **stdout for `export`** — support `-o -` (e.g. `xls export <file> -f csv -o -`) to stream to stdout instead of always writing a file on disk.
-- [ ] **Per-cell number-format introspection** — `xls format <file> C2` prints the cell's number format (e.g. `DATE dd/mm/yyyy`, `DATE_TIME dd/mm/yyyy hh:mm:ss`). Needed to replicate a source column's formatting on write; for an xlsx this info is in the file but currently unexposed.
-- [ ] **Array-returning `eval`** — let `=FILTER(...)` / `=QUERY(...)` print a grid instead of only scalars, so "keep rows where col A is a number" can be done in-tool rather than in an external script.
-- [ ] **Update the global `xls` skill** (`~/.claude/skills/xls`, symlinked into `~/dotfiles/claude/skills/`) to document the above once shipped — replace the "`get` is one cell at a time / no stdout CSV mode, convert and read back" guidance with the new range-read / `--raw` / `--format json` / `export -o -` workflow, so agents stop reaching for the CSV intermediate. Commit + push the dotfiles repo after editing.
+- [x] **Range read to stdout** — `xls get <file> 'Sheet0!A1:J200'` accepts a range (or single cell) and prints it with `--format table|csv|tsv|json|jsonl|md`. Single-cell + default format stays back-compatible (prints just the value).
+- [x] **Raw / unformatted mode** — `--raw` on `get`/`eval`/`export`: numbers without thousands separators, booleans as `true`/`false`, dates as serial or ISO via `--dates iso|serial`. JSON output is always typed (numbers/bools/null).
+- [x] **JSON records output** — `xls get <file> 'A1:J200' --format json --header` returns an array of objects keyed by the header row (empty headers fall back to the column letter). `jsonl` emits one object per line.
+- [x] **stdout for `export`** — `-o -` streams text formats (csv/tsv/json/jsonl/md) to stdout; binary formats (xlsx/xls) refuse stdout with a clear error.
+- [x] **Per-cell number-format introspection** — `xls format <file> C2` prints `DATE dd/mm/yyyy` / `DATE_TIME …` / `NUMBER 0.00` / `GENERAL`.
+- [x] **Array-returning `eval`** — array/range results (`=C2:C3`, `=FILTER(...)`) render as a grid in the chosen `--format`; scalars print as one value.
+- [x] **Update the global `xls` skill** (`~/.claude/skills/xls`, symlinked into `~/dotfiles/claude/skills/`) — documented the new range-read / `--raw` / `--format json` / `export -o -` / verbs workflow; dotfiles repo committed + pushed.
 
 # data manipulation (new verbs)
 _★ = would have directly helped a real bank-statement→Google-Sheets task (append rows, tag/total by category, reconcile)._
 
-- [ ] ★ **`append` / concat with header alignment** — `xls append base.xlsx new.xlsx` (or `--into`) that aligns by header name and appends the new rows. Directly models the recurring "add latest statement rows under the existing ones" task that's otherwise done by hand.
-- [ ] ★ **`pivot` / `groupby`** — `xls pivot <file> --rows K --values H --agg sum|count|mean` to get category totals (e.g. petrol / wazirx crypto) in one command instead of eyeballing.
-- [ ] ★ **Keyed diff** — `xls diff a.xlsx b.xlsx --key B` reports rows added/removed/changed *by key* (not positionally, like today's diff), and can emit a JSON patch. The right tool when rows shift between two versions of a statement.
-- [ ] **`sort`** — `xls sort <file> --by H --desc` (stable, multi-key).
-- [ ] **`dedup`** — `xls dedup <file> --on B` (drop duplicate rows by key column(s)).
-- [ ] **`filter` to a new sheet/file** — extract rows matching a predicate without an external script.
-- [ ] **`join`** two sheets/files on a key — `xls join a.xlsx b.xlsx --on id`, for cross-source reconciliation.
+- [x] ★ **`append` / concat with header alignment** — `xls append base.xlsx new.xlsx` aligns `add`'s columns to `base`'s headers by name and appends the data rows below the existing ones. Saves into `base` (honors `--output`/`--backup`/`--dry-run`).
+- [x] ★ **`pivot` / `groupby`** — `xls pivot <file> --rows category --values amount --agg sum|count|mean|min|max` prints per-key totals (tab-separated). Columns are header names or letters.
+- [x] ★ **Keyed diff** — `xls diff a.xlsx b.xlsx --key date` matches rows by key and reports `+ added` / `- removed` / `~ changed: col old | new`. Exits 1 on any difference.
+- [x] **`sort`** — `xls sort <file> --by amount --desc` (stable, multi-`--by`; numeric when both sides parse, else lexical; row 0 kept as a header).
+- [x] **`dedup`** — `xls dedup <file> --on category` (drops later duplicate rows by key column(s); whole-row when `--on` omitted).
+- [x] **`filter`** — `xls filter <file> 'amount>1000'` prints matching rows (header + matches) in any `--format`; operators `== != > >= < <= ~`(contains) and `<col>:number`/`<col>:text` type predicates.
+- [x] **`join`** — `xls join a.xlsx b.xlsx --on category` inner-joins on a key column and prints the combined rows.
 
 # write-side formatting
-- [ ] ★ **`format-set`** — `xls format-set <file> C2:C154 'dd/mm/yyyy'` to set a cell/range number format. The write-side mirror of the "per-cell number-format introspection" read task; needed whenever dates/currency are written so they display correctly.
-- [ ] **Column auto-width** — fit column width to contents on write.
-- [ ] **Basic cell styling** — bold / color / borders from the CLI (lower priority for a headless tool).
+- [x] ★ **`format-set`** — `xls format-set <file> C2:C154 'dd/mm/yyyy'` sets a cell/range number format (preserves other style attributes).
+- [x] **Column auto-width** — `xls autofit <file> [cols]` fits column widths to content (clamped 3–120 char units).
+- [x] **Basic cell styling** — `xls style <file> A1:C1 --bold --italic --color RRGGBB --bg RRGGBB`.
 
 # profiling / discovery
-- [ ] **`profile` / `stats`** — `xls profile <file> 'B:B'` → count, sum, mean, min/max, nulls, distinct, and **flag text-stored numbers** (the bank-export gotcha behind two of the fixed tasks above) so it's a visible warning instead of a silent zero-sum.
-- [ ] **`grep` / `find`** — `xls grep <file> 'ZANMAI'` returns matching rows *with their addresses*; `xls find <file> <value>` locates occurrences.
-- [ ] **`head` / `tail`** — `xls head <file> -n 20` for quick top/bottom-of-sheet peeks.
+- [x] **`profile` / `stats`** — `xls profile <file> amount` → count, nulls, numeric, text, distinct, sum/mean/min/max, and a **warning when numbers are stored as text** (the bank-export zero-sum gotcha).
+- [x] **`grep` / `find`** — `xls grep <file> 'ZANMAI'` prints matching cells as `Sheet!Addr<TAB>value` (case-insensitive); exits 1 when nothing matches. (`find` is subsumed by `grep`.)
+- [x] **`head` / `tail`** — `xls head <file> -n 20` / `xls tail <file> -n 20`, with the shared `--format`/`--raw` flags.
 
 # batch & safety (current model: one edit per process, no undo)
-- [ ] **Batch mutations in one invocation** — `xls batch <file> ops.json` or repeated `--set A1=x --set B2=y`. Today each `set` reopens + re-saves the whole workbook (N edits = N full saves, non-atomic); one open/edit/save is a perf + atomicity win.
-- [ ] **`--dry-run` / `--backup` / `-o <copy>` on mutations** — the docs themselves warn "no dry-run and no undo." `--dry-run` prints the diff before saving; `-o`/`--backup` removes the manual "cp first" ritual.
+- [x] **Batch mutations in one invocation** — `xls batch <file> --set A1=x --set B2=y` applies all edits in one open/recalc/save (atomic; formulas evaluated once).
+- [x] **`--dry-run` / `--backup` / `--output <copy>` on mutations** — global flags on every mutating command. `--dry-run` prints the cell-level diff and writes nothing; `--backup` writes `<file>.bak`; `--output` writes to a copy and leaves the input untouched.
 
 # interop
-- [ ] **JSONL export/import** — `-f jsonl` with typed, round-trippable values for pipelines.
-- [ ] **Markdown table export** — `-f md` for pasting tables into PRs/docs.
-- [ ] **stdin for writes** — write commands currently require a real path; allow piping CSV in for quick convert-and-edit (reads already support `-`).
+- [x] **JSONL export** — `-f jsonl` with typed, round-trippable values (one record per line; `--header` keys objects). _(Import deferred: a JSONL reader needs a JSON parser dependency — left until a parser is added to avoid hand-rolling one.)_
+- [x] **Markdown table export** — `-f md` (also `get --format md`) for pasting tables into PRs/docs.
+- [x] **stdin for writes** — write commands accept `-` (CSV on stdin) and save via `--output <PATH>` (in-place save to stdin is impossible, so `--output` is required and enforced with a clear error).
 
 # stretch (bigger scope)
-- [ ] **`query` (SQL over a sheet)** — `xls query <file> 'SELECT K, SUM(H) GROUP BY K'`; a superset of pivot/filter/sort but a real engine to build and maintain.
-- [ ] **Streaming read for huge files** — avoid loading the whole workbook into memory.
-- [ ] **Named-range / Excel-table support** — read + write Excel named ranges and table objects.
+- [ ] **`query` (SQL over a sheet)** — `xls query <file> 'SELECT K, SUM(H) GROUP BY K'`; a superset of pivot/filter/sort but a real engine to build and maintain. _(Deferred: large standalone subsystem; the discrete `pivot`/`filter`/`sort`/`join` verbs cover the common cases today.)_
+- [ ] **Streaming read for huge files** — avoid loading the whole workbook into memory. _(Deferred: requires reworking the readers around a streaming API — out of scope for this pass.)_
+- [ ] **Named-range / Excel-table support** — read + write Excel named ranges and table objects. _(Deferred: defined-name model exists but full table-object round-trip is a larger effort.)_
 
 # later
 - [ ] Test on macOS Terminal, iTerm2, WezTerm — verify mouse, colors, Unicode _(requires interactive human verification on real terminals — logic + render math are unit-tested)_

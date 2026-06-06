@@ -160,6 +160,39 @@ pub fn register(r: &mut Registry) {
     r.add("T.TEST", 4, 4, false, t_test);
     r.add("TTEST", 4, 4, false, t_test); // legacy alias
 
+    // ── Legacy compatibility aliases (pure synonyms) ──────────────────────
+    r.alias("MODE", "MODE.SNGL");
+    r.alias("COVAR", "COVARIANCE.P");
+    r.alias("NORMDIST", "NORM.DIST");
+    r.alias("NORMINV", "NORM.INV");
+    r.alias("NORMSINV", "NORM.S.INV");
+    r.alias("LOGINV", "LOGNORM.INV");
+    r.alias("BETAINV", "BETA.INV");
+    r.alias("GAMMADIST", "GAMMA.DIST");
+    r.alias("GAMMAINV", "GAMMA.INV");
+    r.alias("BINOMDIST", "BINOM.DIST");
+    r.alias("POISSON", "POISSON.DIST");
+    r.alias("EXPONDIST", "EXPON.DIST");
+    r.alias("WEIBULL", "WEIBULL.DIST");
+    r.alias("CHIDIST", "CHISQ.DIST.RT");
+    r.alias("CHIINV", "CHISQ.INV.RT");
+    r.alias("FDIST", "F.DIST.RT");
+    r.alias("FINV", "F.INV.RT");
+    r.alias("TINV", "T.INV.2T");
+    r.alias("ZTEST", "Z.TEST");
+    r.alias("CONFIDENCE", "CONFIDENCE.NORM");
+    r.alias("CRITBINOM", "BINOM.INV");
+
+    // ── Legacy compatibility aliases (signature differs → thin wrappers) ───
+    // Legacy single-tail/no-cumulative forms map onto the modern functions
+    // by supplying the extra argument the modern signature expects.
+    r.add("NORMSDIST", 1, 1, false, normsdist); // NORM.S.DIST(z, TRUE)
+    r.add("LOGNORMDIST", 3, 3, false, lognormdist); // LOGNORM.DIST(.., TRUE)
+    r.add("BETADIST", 3, 5, false, betadist); // BETA.DIST(.., cumulative=TRUE, ..)
+    r.add("NEGBINOMDIST", 3, 3, false, negbinomdist); // NEGBINOM.DIST(.., FALSE)
+    r.add("HYPGEOMDIST", 4, 4, false, hypgeomdist); // HYPGEOM.DIST(.., FALSE)
+    r.add("TDIST", 3, 3, false, tdist); // T.DIST.RT / T.DIST.2T via tails
+
     // Array regression functions
     r.add("FREQUENCY", 2, 2, false, frequency);
     r.add("TREND", 1, 4, false, trend);
@@ -172,6 +205,68 @@ pub fn register(r: &mut Registry) {
     r.add("FORECAST.ETS.CONFINT", 3, 7, false, forecast_ets_na);
     r.add("FORECAST.ETS.SEASONALITY", 2, 5, false, forecast_ets_na);
     r.add("FORECAST.ETS.STAT", 4, 7, false, forecast_ets_na);
+}
+
+// ---------------------------------------------------------------------------
+// Legacy-alias wrappers (signature differs from the modern function)
+// ---------------------------------------------------------------------------
+
+/// Legacy `NORMSDIST(z)` = modern `NORM.S.DIST(z, TRUE)` (cumulative only).
+fn normsdist(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    norm_s_dist(ctx, &[args[0].clone(), Value::Bool(true)])
+}
+
+/// Legacy `LOGNORMDIST(x, mean, sd)` = `LOGNORM.DIST(x, mean, sd, TRUE)`.
+fn lognormdist(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let mut a = args.to_vec();
+    a.push(Value::Bool(true));
+    lognorm_dist(ctx, &a)
+}
+
+/// Legacy `BETADIST(x, alpha, beta, [A], [B])` = cumulative `BETA.DIST` with
+/// the `cumulative` flag forced TRUE inserted at position 3.
+fn betadist(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let mut a = Vec::with_capacity(args.len() + 1);
+    a.extend_from_slice(&args[0..3]);
+    a.push(Value::Bool(true));
+    a.extend_from_slice(&args[3..]);
+    beta_dist(ctx, &a)
+}
+
+/// Legacy `NEGBINOMDIST(f, s, p)` = `NEGBINOM.DIST(f, s, p, FALSE)` (pmf).
+fn negbinomdist(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let mut a = args.to_vec();
+    a.push(Value::Bool(false));
+    negbinom_dist(ctx, &a)
+}
+
+/// Legacy `HYPGEOMDIST(sample_s, sample_n, pop_s, pop_n)` =
+/// `HYPGEOM.DIST(.., FALSE)` (pmf only).
+fn hypgeomdist(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let mut a = args.to_vec();
+    a.push(Value::Bool(false));
+    hypgeom_dist(ctx, &a)
+}
+
+/// Legacy `TDIST(x, df, tails)`: `tails`=1 → `T.DIST.RT`, `tails`=2 → `T.DIST.2T`.
+/// Legacy TDIST requires `x >= 0` (returns `#NUM!` otherwise).
+fn tdist(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let x = match to_number(&args[0]) {
+        Ok(v) => v,
+        Err(e) => return Value::Error(e),
+    };
+    let tails = match to_number(&args[2]) {
+        Ok(v) => v.trunc(),
+        Err(e) => return Value::Error(e),
+    };
+    if x < 0.0 {
+        return Value::Error(CellError::Num);
+    }
+    match tails as i64 {
+        1 => t_dist_rt(ctx, &args[0..2]),
+        2 => t_dist_2t(ctx, &args[0..2]),
+        _ => Value::Error(CellError::Num),
+    }
 }
 
 // ---------------------------------------------------------------------------

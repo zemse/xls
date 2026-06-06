@@ -139,7 +139,7 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `MMULT` — matrix multiply [T3]
 - [x] `MUNIT` — identity matrix [T3]
 - [ ] `SEQUENCE` — generate sequence array [DA]
-- [ ] `PERCENTOF` — percent of total [T3]
+- [x] `PERCENTOF` — percent of total [T3]
 
 ## Statistical (~110)
 
@@ -537,7 +537,7 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 Implement each as a thin alias delegating to its modern replacement (parity-tested against the legacy name).
 
 - [x] `RANK` → `RANK.EQ`
-- [ ] `MODE` → `MODE.SNGL`
+- [x] `MODE` → `MODE.SNGL`
 - [x] `STDEV` → `STDEV.S`
 - [x] `STDEVP` → `STDEV.P`
 - [x] `VAR` → `VAR.S`
@@ -545,36 +545,36 @@ Implement each as a thin alias delegating to its modern replacement (parity-test
 - [x] `PERCENTILE` → `PERCENTILE.INC`
 - [x] `QUARTILE` → `QUARTILE.INC`
 - [x] `PERCENTRANK` → `PERCENTRANK.INC`
-- [ ] `COVAR` → `COVARIANCE.P`
+- [x] `COVAR` → `COVARIANCE.P`
 - [x] `FORECAST` → `FORECAST.LINEAR`
-- [ ] `NORMDIST` → `NORM.DIST`
-- [ ] `NORMINV` → `NORM.INV`
-- [ ] `NORMSDIST` → `NORM.S.DIST`
-- [ ] `NORMSINV` → `NORM.S.INV`
-- [ ] `LOGNORMDIST` → `LOGNORM.DIST`
-- [ ] `LOGINV` → `LOGNORM.INV`
-- [ ] `BETADIST` → `BETA.DIST`
-- [ ] `BETAINV` → `BETA.INV`
-- [ ] `GAMMADIST` → `GAMMA.DIST`
-- [ ] `GAMMAINV` → `GAMMA.INV`
-- [ ] `BINOMDIST` → `BINOM.DIST`
-- [ ] `NEGBINOMDIST` → `NEGBINOM.DIST`
-- [ ] `HYPGEOMDIST` → `HYPGEOM.DIST`
-- [ ] `POISSON` → `POISSON.DIST`
-- [ ] `EXPONDIST` → `EXPON.DIST`
-- [ ] `WEIBULL` → `WEIBULL.DIST`
-- [ ] `CHIDIST` → `CHISQ.DIST.RT`
-- [ ] `CHIINV` → `CHISQ.INV.RT`
+- [x] `NORMDIST` → `NORM.DIST`
+- [x] `NORMINV` → `NORM.INV`
+- [x] `NORMSDIST` → `NORM.S.DIST`
+- [x] `NORMSINV` → `NORM.S.INV`
+- [x] `LOGNORMDIST` → `LOGNORM.DIST`
+- [x] `LOGINV` → `LOGNORM.INV`
+- [x] `BETADIST` → `BETA.DIST`
+- [x] `BETAINV` → `BETA.INV`
+- [x] `GAMMADIST` → `GAMMA.DIST`
+- [x] `GAMMAINV` → `GAMMA.INV`
+- [x] `BINOMDIST` → `BINOM.DIST`
+- [x] `NEGBINOMDIST` → `NEGBINOM.DIST`
+- [x] `HYPGEOMDIST` → `HYPGEOM.DIST`
+- [x] `POISSON` → `POISSON.DIST`
+- [x] `EXPONDIST` → `EXPON.DIST`
+- [x] `WEIBULL` → `WEIBULL.DIST`
+- [x] `CHIDIST` → `CHISQ.DIST.RT`
+- [x] `CHIINV` → `CHISQ.INV.RT`
 - [x] `CHITEST` → `CHISQ.TEST`
-- [ ] `FDIST` → `F.DIST.RT`
-- [ ] `FINV` → `F.INV.RT`
+- [x] `FDIST` → `F.DIST.RT`
+- [x] `FINV` → `F.INV.RT`
 - [x] `FTEST` → `F.TEST`
-- [ ] `TDIST` → `T.DIST.2T` / `T.DIST.RT` (tails arg)
-- [ ] `TINV` → `T.INV.2T`
+- [x] `TDIST` → `T.DIST.2T` / `T.DIST.RT` (tails arg)
+- [x] `TINV` → `T.INV.2T`
 - [x] `TTEST` → `T.TEST`
-- [ ] `ZTEST` → `Z.TEST`
-- [ ] `CONFIDENCE` → `CONFIDENCE.NORM`
-- [ ] `CRITBINOM` → `BINOM.INV`
+- [x] `ZTEST` → `Z.TEST`
+- [x] `CONFIDENCE` → `CONFIDENCE.NORM`
+- [x] `CRITBINOM` → `BINOM.INV`
 - [x] `CEILING` (legacy semantics) → `CEILING` (kept distinct, listed in Math)
 - [x] `FLOOR` (legacy semantics) → `FLOOR` (kept distinct, listed in Math)
 

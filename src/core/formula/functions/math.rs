@@ -16,6 +16,7 @@ pub fn register(r: &mut Registry) {
     r.add("SUMIF", 2, 3, false, sumif);
     r.add("SUMIFS", 3, VARIADIC, false, sumifs);
     r.add("SUMPRODUCT", 1, VARIADIC, false, sumproduct);
+    r.add("PERCENTOF", 2, 2, false, percentof);
 
     // rounding
     r.add("ROUND", 2, 2, false, round);
@@ -253,6 +254,23 @@ fn sum(ctx: &mut dyn Context, args: &[Value]) -> Value {
         Ok(ns) => Value::Number(ns.iter().sum()),
         Err(e) => Value::Error(e),
     }
+}
+
+/// `PERCENTOF(data_subset, data_all)` = SUM(subset) / SUM(all). Returns
+/// `#DIV/0!` when the total sums to zero.
+fn percentof(ctx: &mut dyn Context, args: &[Value]) -> Value {
+    let subset = match collect_numbers(ctx, &args[0..1], false) {
+        Ok(ns) => ns.iter().sum::<f64>(),
+        Err(e) => return Value::Error(e),
+    };
+    let all = match collect_numbers(ctx, &args[1..2], false) {
+        Ok(ns) => ns.iter().sum::<f64>(),
+        Err(e) => return Value::Error(e),
+    };
+    if all == 0.0 {
+        return Value::Error(CellError::Div0);
+    }
+    Value::Number(subset / all)
 }
 
 fn product(ctx: &mut dyn Context, args: &[Value]) -> Value {

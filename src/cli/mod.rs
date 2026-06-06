@@ -1,5 +1,7 @@
 //! Command-line front-end (clap derive). All subcommands live here.
 
+mod render;
+
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,6 +11,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use crate::core;
 use crate::core::formula::{CellRef, Engine};
 use crate::core::model::{Cell, Workbook};
+use crate::core::value::CellValue;
 
 // ─── Top-level CLI ──────────────────────────────────────────────────────────
 
@@ -28,6 +31,27 @@ struct Cli {
     /// Password for an encrypted (password-protected) workbook.
     #[arg(long, short = 'p', global = true)]
     password: Option<String>,
+
+    /// For mutating commands: print what would change instead of writing.
+    #[arg(long, global = true)]
+    dry_run: bool,
+
+    /// For mutating commands: write a `<file>.bak` copy before overwriting.
+    #[arg(long, global = true)]
+    backup: bool,
+
+    /// For mutating commands: write the result to this path instead of
+    /// overwriting the input file (the `-o`/copy-out shortcut).
+    #[arg(long, global = true)]
+    output: Option<PathBuf>,
+}
+
+/// Resolved save behavior for mutating commands (from the global flags).
+#[derive(Clone)]
+struct SaveOpts {
+    dry_run: bool,
+    backup: bool,
+    output: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -44,14 +68,18 @@ enum Command {
         file: String,
     },
 
-    /// Print a cell's displayed value.
+    /// Print a cell or range value(s) to stdout.
     ///
-    /// Cell may be `Sheet1!A1` or bare `A1` (defaults to sheet 0).
+    /// The reference may be a single cell (`A1`, `Sheet1!A1`) or a range
+    /// (`A1:J200`, `Sheet0!A1:J200`). Use `--format` to choose the output
+    /// shape and `--raw` for stored (unformatted) values.
     Get {
         /// Path to the spreadsheet (or `-` to read CSV from stdin).
         file: String,
-        /// Cell reference, e.g. `A1` or `Sheet1!A1`.
+        /// Cell or range reference, e.g. `A1` or `Sheet0!A1:J200`.
         cell: String,
+        #[command(flatten)]
+        read: ReadArgs,
     },
 
     /// Set a cell value and save the file.
@@ -67,6 +95,9 @@ enum Command {
     },
 
     /// Evaluate a formula against the file's data.
+    ///
+    /// Array-returning formulas (e.g. `=FILTER(...)`) print as a grid in the
+    /// chosen `--format`; scalars print as a single value.
     Eval {
         /// Path to the spreadsheet (or `-` to read CSV from stdin).
         file: String,
@@ -75,9 +106,34 @@ enum Command {
         /// Cell context for relative references (default: Sheet1!A1).
         #[arg(long)]
         at: Option<String>,
+        #[command(flatten)]
+        read: ReadArgs,
+    },
+
+    /// Print a cell's number format, e.g. `DATE dd/mm/yyyy` or `NUMBER 0.00`.
+    Format {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        /// Cell reference, e.g. `C2` or `Sheet1!C2`.
+        cell: String,
+    },
+
+    /// Set the number format of a cell or range and save.
+    FormatSet {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Cell or range, e.g. `C2` or `C2:C154`.
+        range: String,
+        /// Number-format code, e.g. `dd/mm/yyyy` or `#,##0.00`.
+        code: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
     },
 
     /// Convert a spreadsheet to another format.
+    ///
+    /// Text formats (csv/tsv/json/jsonl/md) may be streamed to stdout with
+    /// `-o -`.
     Export {
         /// Path to the source file (or `-` to read CSV from stdin).
         file: String,
@@ -87,9 +143,11 @@ enum Command {
         /// Sheet to export (name; defaults to the active sheet).
         #[arg(long, short = 's')]
         sheet: Option<String>,
-        /// Output path (derived from input stem + new extension if omitted).
+        /// Output path (`-` for stdout; derived from input stem if omitted).
         #[arg(long, short = 'o')]
         out: Option<PathBuf>,
+        #[command(flatten)]
+        read: RawArgs,
     },
 
     /// Import a CSV file as a sheet into an existing (or new) workbook.
@@ -104,14 +162,22 @@ enum Command {
         sheet: Option<String>,
     },
 
-    /// Show cell-by-cell differences between two spreadsheets.
+    /// Show differences between two spreadsheets.
     ///
+    /// Without `--key`, compares cell-by-cell (positionally). With `--key`,
+    /// matches rows by the value in that column and reports rows
+    /// added/removed/changed by key (robust when rows shift between versions).
     /// Exits 0 if identical, 1 if differences are found.
     Diff {
         /// First file.
         file1: String,
         /// Second file.
         file2: String,
+        /// Key column (letter or header name) for a keyed, row-wise diff.
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
     },
 
     /// Clear every cell in a range and save (e.g. `A1:B10` or `A1`).
@@ -265,11 +331,237 @@ enum Command {
         /// New sheet name.
         new: String,
     },
+
+    /// Append the rows of one workbook below another, aligning by header name.
+    Append {
+        /// Base file (rows are appended into this one and it is saved).
+        base: String,
+        /// File whose data rows are appended to `base`.
+        add: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Group rows by a column and aggregate another (category totals).
+    Pivot {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        /// Column to group by (letter or header name).
+        #[arg(long)]
+        rows: String,
+        /// Column to aggregate (letter or header name).
+        #[arg(long)]
+        values: String,
+        /// Aggregation function.
+        #[arg(long, default_value = "sum")]
+        agg: Agg,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Sort rows by one or more columns and save (stable, header preserved).
+    Sort {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Sort key column(s) (letter or header name); repeatable.
+        #[arg(long, required = true)]
+        by: Vec<String>,
+        /// Sort descending.
+        #[arg(long)]
+        desc: bool,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Drop duplicate rows by key column(s) (keeps the first) and save.
+    Dedup {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Key column(s) (letter or header name); repeatable. Default: whole row.
+        #[arg(long = "on")]
+        on: Vec<String>,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Print rows matching a predicate, e.g. `H>1000` or `B==ZANMAI`.
+    ///
+    /// Operators: `==` `!=` `>` `>=` `<` `<=` `~`(contains). The special
+    /// predicates `<col>:number` / `<col>:text` keep rows whose cell is a
+    /// number / text.
+    Filter {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        /// Predicate, e.g. `H>1000`.
+        predicate: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+        #[command(flatten)]
+        read: ReadArgs,
+    },
+
+    /// Inner-join two sheets on a key column and print the combined rows.
+    Join {
+        /// Left file.
+        file1: String,
+        /// Right file.
+        file2: String,
+        /// Join key column (letter or header name), present in both.
+        #[arg(long)]
+        on: String,
+        #[command(flatten)]
+        read: ReadArgs,
+    },
+
+    /// Summarize a column: count, sum, mean, min/max, nulls, distinct, and a
+    /// warning when numbers are stored as text.
+    Profile {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        /// Column (letter `B`, `B:B`, or header name).
+        column: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Print rows containing a substring match, with their cell addresses.
+    Grep {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        /// Substring to search for (case-insensitive).
+        pattern: String,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Print the first N rows of a sheet.
+    Head {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        #[arg(long, short = 'n', default_value_t = 10)]
+        count: u32,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+        #[command(flatten)]
+        read: ReadArgs,
+    },
+
+    /// Print the last N rows of a sheet.
+    Tail {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        #[arg(long, short = 'n', default_value_t = 10)]
+        count: u32,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+        #[command(flatten)]
+        read: ReadArgs,
+    },
+
+    /// Apply many `--set CELL=VALUE` edits in a single open/save (atomic).
+    Batch {
+        /// Path to the spreadsheet.
+        file: String,
+        /// An edit `CELL=VALUE`, e.g. `--set A1=1 --set B2=hi`; repeatable.
+        #[arg(long = "set", required = true)]
+        set: Vec<String>,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Auto-fit column widths to their content and save.
+    Autofit {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Columns to fit (letter or `A:C` range form); default: all used columns.
+        cols: Option<String>,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
+
+    /// Apply basic styling (bold/italic/colors) to a range and save.
+    Style {
+        /// Path to the spreadsheet.
+        file: String,
+        /// Cell or range, e.g. `A1:C1`.
+        range: String,
+        /// Bold the text.
+        #[arg(long)]
+        bold: bool,
+        /// Italicize the text.
+        #[arg(long)]
+        italic: bool,
+        /// Font color as `RRGGBB` hex, e.g. `FF0000`.
+        #[arg(long)]
+        color: Option<String>,
+        /// Solid fill (background) color as `RRGGBB` hex.
+        #[arg(long)]
+        bg: Option<String>,
+        #[arg(long, short = 's')]
+        sheet: Option<String>,
+    },
 }
 
+/// Value-shaping flags shared by all headless reads (no output format — that
+/// is chosen per-command, e.g. `export -f`).
+#[derive(clap::Args, Clone, Default)]
+struct RawArgs {
+    /// Emit stored (unformatted) values: no thousands separators, booleans as
+    /// `true`/`false`, dates per `--dates`.
+    #[arg(long)]
+    raw: bool,
+    /// How date-formatted cells are rendered.
+    #[arg(long, value_enum)]
+    dates: Option<render::DateMode>,
+    /// Treat the first row as a header (keys JSON objects; labels md/table).
+    #[arg(long)]
+    header: bool,
+}
+
+impl RawArgs {
+    fn to_opts(&self, format: render::OutFormat) -> render::ReadOpts {
+        render::ReadOpts {
+            format,
+            raw: self.raw,
+            dates: self.dates,
+            header: self.header,
+        }
+    }
+}
+
+/// Read flags plus an explicit output `--format` (for get/eval/filter/…).
+#[derive(clap::Args, Clone, Default)]
+struct ReadArgs {
+    /// Output format.
+    #[arg(long, value_enum, default_value = "table")]
+    format: render::OutFormat,
+    #[command(flatten)]
+    raw: RawArgs,
+}
+
+impl ReadArgs {
+    fn to_opts(&self) -> render::ReadOpts {
+        self.raw.to_opts(self.format)
+    }
+}
+
+/// Aggregation function for `pivot`.
 #[derive(Clone, Copy, ValueEnum)]
+pub enum Agg {
+    Sum,
+    Count,
+    Mean,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum ExportFormat {
     Csv,
+    Tsv,
+    Json,
+    Jsonl,
+    Md,
     Xlsx,
     Xls,
 }
@@ -278,8 +570,24 @@ impl ExportFormat {
     fn extension(self) -> &'static str {
         match self {
             ExportFormat::Csv => "csv",
+            ExportFormat::Tsv => "tsv",
+            ExportFormat::Json => "json",
+            ExportFormat::Jsonl => "jsonl",
+            ExportFormat::Md => "md",
             ExportFormat::Xlsx => "xlsx",
             ExportFormat::Xls => "xls",
+        }
+    }
+
+    /// The text formats render via [`render`]; xlsx/xls are binary.
+    fn as_out_format(self) -> Option<render::OutFormat> {
+        match self {
+            ExportFormat::Csv => Some(render::OutFormat::Csv),
+            ExportFormat::Tsv => Some(render::OutFormat::Tsv),
+            ExportFormat::Json => Some(render::OutFormat::Json),
+            ExportFormat::Jsonl => Some(render::OutFormat::Jsonl),
+            ExportFormat::Md => Some(render::OutFormat::Md),
+            ExportFormat::Xlsx | ExportFormat::Xls => None,
         }
     }
 }
@@ -303,8 +611,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         command,
         file: top_file,
         password,
+        dry_run,
+        backup,
+        output,
     } = cli;
     let password = password.as_deref();
+    let save = SaveOpts {
+        dry_run,
+        backup,
+        output,
+    };
     match command {
         // ── open ────────────────────────────────────────────────────────────
         Some(Command::Open { file }) => {
@@ -329,9 +645,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
 
         // ── get ──────────────────────────────────────────────────────────────
-        Some(Command::Get { file, cell }) => {
+        Some(Command::Get { file, cell, read }) => {
             let wb = open_file_or_stdin(&file, password)?;
-            let result = cmd_get(&wb, &cell)?;
+            let result = cmd_read(&wb, &cell, &read.to_opts())?;
             println!("{result}");
             Ok(ExitCode::SUCCESS)
         }
@@ -340,15 +656,47 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Set { file, cell, value }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_set(&mut wb, &cell, &value)?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
 
         // ── eval ─────────────────────────────────────────────────────────────
-        Some(Command::Eval { file, formula, at }) => {
+        Some(Command::Eval {
+            file,
+            formula,
+            at,
+            read,
+        }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
-            let result = cmd_eval(&mut wb, &formula, at.as_deref())?;
+            let result = cmd_eval(&mut wb, &formula, at.as_deref(), &read.to_opts())?;
             println!("{result}");
+            Ok(ExitCode::SUCCESS)
+        }
+
+        // ── format (introspection) ────────────────────────────────────────────
+        Some(Command::Format { file, cell }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let (idx, a1) = split_sheet_cell(&wb, &cell);
+            let addr = core::CellAddress::parse_a1(a1)
+                .ok_or_else(|| anyhow::anyhow!("invalid cell reference: {a1}"))?;
+            println!(
+                "{}",
+                render::describe_number_format(&wb, idx, addr.row, addr.col)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+
+        // ── format-set ─────────────────────────────────────────────────────────
+        Some(Command::FormatSet {
+            file,
+            range,
+            code,
+            sheet,
+        }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let n = cmd_format_set(&mut wb, &range, &code, sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            eprintln!("set number format on {n} cell(s)");
             Ok(ExitCode::SUCCESS)
         }
 
@@ -358,9 +706,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             format,
             sheet,
             out,
+            read,
         }) => {
             let wb = open_file_or_stdin(&file, password)?;
-            cmd_export(&wb, &file, format, sheet.as_deref(), out.as_deref())?;
+            cmd_export(&wb, &file, format, sheet.as_deref(), out.as_deref(), &read)?;
             Ok(ExitCode::SUCCESS)
         }
 
@@ -371,10 +720,18 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
 
         // ── diff ─────────────────────────────────────────────────────────────
-        Some(Command::Diff { file1, file2 }) => {
+        Some(Command::Diff {
+            file1,
+            file2,
+            key,
+            sheet,
+        }) => {
             let wb1 = open_file_or_stdin(&file1, password)?;
             let wb2 = open_file_or_stdin(&file2, password)?;
-            let has_diffs = cmd_diff(&wb1, &wb2);
+            let has_diffs = match key {
+                Some(k) => cmd_diff_keyed(&wb1, &wb2, &k, sheet.as_deref())?,
+                None => cmd_diff(&wb1, &wb2),
+            };
             if has_diffs {
                 Ok(ExitCode::FAILURE)
             } else {
@@ -386,7 +743,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::Clear { file, range, sheet }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_clear(&mut wb, &range, sheet.as_deref())?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Fill {
@@ -397,7 +754,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_fill(&mut wb, &range, &value, sheet.as_deref())?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Copy {
@@ -408,7 +765,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_copy_move(&mut wb, &src, &dest, sheet.as_deref(), false)?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Move {
@@ -419,7 +776,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_copy_move(&mut wb, &src, &dest, sheet.as_deref(), true)?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::InsertRow {
@@ -431,7 +788,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let mut wb = open_file_or_stdin(&file, password)?;
             let at = one_based_to_index(row)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.insert_rows(at, count))?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::DeleteRow {
@@ -443,7 +800,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let mut wb = open_file_or_stdin(&file, password)?;
             let at = one_based_to_index(row)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.delete_rows(at, count))?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::InsertCol {
@@ -455,7 +812,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let mut wb = open_file_or_stdin(&file, password)?;
             let at = parse_column(&col)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.insert_cols(at, count))?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::DeleteCol {
@@ -467,7 +824,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let mut wb = open_file_or_stdin(&file, password)?;
             let at = parse_column(&col)?;
             mutate_sheet(&mut wb, sheet.as_deref(), |s| s.delete_cols(at, count))?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::ToNumber { file, range, sheet }) => {
@@ -477,7 +834,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             mutate_sheet(&mut wb, sheet.as_deref(), |s| {
                 n = s.coerce_text_to_numbers(rng)
             })?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             println!("Converted {n} text cell(s) to numbers");
             Ok(ExitCode::SUCCESS)
         }
@@ -491,19 +848,162 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Command::AddSheet { file, name }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_add_sheet(&mut wb, &name)?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::DeleteSheet { file, name }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_delete_sheet(&mut wb, &name)?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::RenameSheet { file, old, new }) => {
             let mut wb = open_file_or_stdin(&file, password)?;
             cmd_rename_sheet(&mut wb, &old, &new)?;
-            save_after_edit(&wb, &file, password)?;
+            save_with_opts(&wb, &file, password, &save)?;
+            Ok(ExitCode::SUCCESS)
+        }
+
+        // ── data manipulation ──────────────────────────────────────────────────
+        Some(Command::Append { base, add, sheet }) => {
+            let mut base_wb = open_file_or_stdin(&base, password)?;
+            let add_wb = open_file_or_stdin(&add, password)?;
+            let n = cmd_append(&mut base_wb, &add_wb, sheet.as_deref())?;
+            save_with_opts(&base_wb, &base, password, &save)?;
+            eprintln!("appended {n} row(s)");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Pivot {
+            file,
+            rows,
+            values,
+            agg,
+            sheet,
+        }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let out = cmd_pivot(&wb, &rows, &values, agg, sheet.as_deref())?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Sort {
+            file,
+            by,
+            desc,
+            sheet,
+        }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            cmd_sort(&mut wb, &by, desc, sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Dedup { file, on, sheet }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let removed = cmd_dedup(&mut wb, &on, sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            eprintln!("removed {removed} duplicate row(s)");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Filter {
+            file,
+            predicate,
+            sheet,
+            read,
+        }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let out = cmd_filter(&wb, &predicate, sheet.as_deref(), &read.to_opts())?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Join {
+            file1,
+            file2,
+            on,
+            read,
+        }) => {
+            let wb1 = open_file_or_stdin(&file1, password)?;
+            let wb2 = open_file_or_stdin(&file2, password)?;
+            let out = cmd_join(&wb1, &wb2, &on, &read.to_opts())?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Profile {
+            file,
+            column,
+            sheet,
+        }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let out = cmd_profile(&wb, &column, sheet.as_deref())?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Grep {
+            file,
+            pattern,
+            sheet,
+        }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let found = cmd_grep(&wb, &pattern, sheet.as_deref())?;
+            if found {
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Ok(ExitCode::FAILURE)
+            }
+        }
+        Some(Command::Head {
+            file,
+            count,
+            sheet,
+            read,
+        }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let out = cmd_head_tail(&wb, count, sheet.as_deref(), false, &read.to_opts())?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Tail {
+            file,
+            count,
+            sheet,
+            read,
+        }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let out = cmd_head_tail(&wb, count, sheet.as_deref(), true, &read.to_opts())?;
+            println!("{out}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Batch { file, set, sheet }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let n = cmd_batch(&mut wb, &set, sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            eprintln!("applied {n} edit(s)");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Autofit { file, cols, sheet }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let n = cmd_autofit(&mut wb, cols.as_deref(), sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            eprintln!("fit {n} column(s)");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Style {
+            file,
+            range,
+            bold,
+            italic,
+            color,
+            bg,
+            sheet,
+        }) => {
+            let mut wb = open_file_or_stdin(&file, password)?;
+            let opts = StyleOpts {
+                bold,
+                italic,
+                color: color.as_deref(),
+                bg: bg.as_deref(),
+            };
+            let n = cmd_style(&mut wb, &range, &opts, sheet.as_deref())?;
+            save_with_opts(&wb, &file, password, &save)?;
+            eprintln!("styled {n} cell(s)");
             Ok(ExitCode::SUCCESS)
         }
 
@@ -554,17 +1054,53 @@ fn open_file_or_stdin(path: &str, password: Option<&str>) -> anyhow::Result<Work
     }
 }
 
-/// Save a workbook back to `file` after a mutating command. Warns if the source
-/// was decrypted with a password, since we cannot re-encrypt — the saved file
-/// would be unprotected.
-fn save_after_edit(wb: &Workbook, file: &str, password: Option<&str>) -> anyhow::Result<()> {
+/// Save a workbook back to `file` after a mutating command, honoring the
+/// global `--dry-run` / `--backup` / `--output` flags.
+///
+/// * `--dry-run` prints the cell-level diff vs. the on-disk original and writes
+///   nothing.
+/// * `--backup` copies the original to `<file>.bak` before overwriting.
+/// * `--output PATH` writes to a copy instead of overwriting the input.
+///
+/// Warns when the source was decrypted with a password (we cannot re-encrypt).
+fn save_with_opts(
+    wb: &Workbook,
+    file: &str,
+    password: Option<&str>,
+    opts: &SaveOpts,
+) -> anyhow::Result<()> {
+    // Reading from stdin has no path to write back to — require `--output`.
+    if file == "-" && opts.output.is_none() && !opts.dry_run {
+        anyhow::bail!("reading from stdin (`-`) requires `--output <PATH>` to save");
+    }
+    let target: PathBuf = opts.output.clone().unwrap_or_else(|| PathBuf::from(file));
+
+    if opts.dry_run {
+        // Show what would change vs. the on-disk original, when readable.
+        if file != "-"
+            && Path::new(file).exists()
+            && let Ok(orig) = core::open_path_with_password(Path::new(file), password)
+            && !cmd_diff(&orig, wb)
+        {
+            println!("(dry run) no changes");
+        }
+        eprintln!("(dry run) not writing to {}", target.display());
+        return Ok(());
+    }
+
+    if opts.backup && opts.output.is_none() && file != "-" && Path::new(file).exists() {
+        let bak = format!("{file}.bak");
+        std::fs::copy(file, &bak)?;
+        eprintln!("backup written to {bak}");
+    }
+
     if password.is_some() {
         eprintln!(
             "warning: '{file}' was opened with a password; saving writes an \
              UNENCRYPTED file (re-encryption is not supported)"
         );
     }
-    core::save_path(wb, Path::new(file))?;
+    core::save_path(wb, &target)?;
     Ok(())
 }
 
@@ -631,8 +1167,16 @@ pub fn cmd_set(wb: &mut Workbook, cell: &str, value: &str) -> anyhow::Result<()>
 }
 
 /// Evaluate a formula against the workbook data.  Recalcs first so cell refs
-/// are fresh.  Testable without I/O.
-pub fn cmd_eval(wb: &mut Workbook, formula: &str, at: Option<&str>) -> anyhow::Result<String> {
+/// are fresh.  Array/range results are rendered as a grid in `opts.format`;
+/// scalars print as a single value.  Testable without I/O.
+pub fn cmd_eval(
+    wb: &mut Workbook,
+    formula: &str,
+    at: Option<&str>,
+    opts: &render::ReadOpts,
+) -> anyhow::Result<String> {
+    use crate::core::formula::value::Value;
+
     // Recalc so any formula cells have up-to-date cached values.
     Engine::new().recalc(wb);
 
@@ -647,7 +1191,34 @@ pub fn cmd_eval(wb: &mut Workbook, formula: &str, at: Option<&str>) -> anyhow::R
     };
 
     let value = Engine::new().eval_formula(wb, at_ref, formula);
-    Ok(value.to_cell_value().to_display_string())
+    match &value {
+        Value::Array(a) => Ok(render::render_value_grid(&a.data, a.rows, a.cols, opts)),
+        Value::Ref(r) => {
+            // Materialize the referenced range into scalars and render it.
+            let (rows, cols) = (r.rows() as usize, r.cols() as usize);
+            let mut data = Vec::with_capacity(rows * cols);
+            for (rr, cc) in r.iter() {
+                let cv = wb
+                    .sheets
+                    .get(r.sheet)
+                    .map(|s| s.value(rr, cc))
+                    .unwrap_or(crate::core::value::CellValue::Empty);
+                data.push(Value::from_cell_value(cv));
+            }
+            Ok(render::render_value_grid(&data, rows, cols, opts))
+        }
+        _ => Ok(value.to_cell_value().to_display_string()),
+    }
+}
+
+/// Read a cell or range to a string in the requested format.  A bare single
+/// cell with default options prints just its value (back-compatible).
+pub fn cmd_read(wb: &Workbook, reference: &str, opts: &render::ReadOpts) -> anyhow::Result<String> {
+    let (sheet_idx, a1) = split_sheet_cell(wb, reference);
+    let range = core::CellRange::parse_a1(a1)
+        .or_else(|| core::CellAddress::parse_a1(a1).map(core::CellRange::single))
+        .ok_or_else(|| anyhow::anyhow!("invalid cell or range: {a1}"))?;
+    Ok(render::render_range(wb, sheet_idx, range, opts))
 }
 
 /// Export a workbook (or one sheet) to a new format.
@@ -657,8 +1228,62 @@ fn cmd_export(
     format: ExportFormat,
     sheet: Option<&str>,
     out: Option<&Path>,
+    read: &RawArgs,
 ) -> anyhow::Result<()> {
-    let out_path: PathBuf = match out {
+    // Text formats render through `render`; they may also stream to stdout.
+    if let Some(out_format) = format.as_out_format() {
+        let sheet_idx = resolve_sheet_idx(wb, sheet)?;
+        let (rows, cols) = wb.sheets[sheet_idx].dimensions();
+        let opts = read.to_opts(out_format);
+        let text = if rows == 0 || cols == 0 {
+            String::new()
+        } else {
+            let range = core::CellRange::new(
+                core::CellAddress::new(0, 0),
+                core::CellAddress::new(rows - 1, cols - 1),
+            );
+            render::render_range(wb, sheet_idx, range, &opts)
+        };
+        let to_stdout = matches!(out, Some(p) if p.as_os_str() == "-");
+        if to_stdout {
+            println!("{text}");
+        } else {
+            let out_path = derive_out_path(out, src_path, format);
+            std::fs::write(&out_path, format!("{text}\n"))?;
+            eprintln!("Exported to {}", out_path.display());
+        }
+        return Ok(());
+    }
+
+    // Binary formats (xlsx/xls) — written to a real file.
+    if matches!(out, Some(p) if p.as_os_str() == "-") {
+        anyhow::bail!(
+            "cannot write a binary format ({}) to stdout",
+            format.extension()
+        );
+    }
+    let out_path = derive_out_path(out, src_path, format);
+    // For multi-sheet formats we may be writing all sheets or just one.
+    let wb_to_write: std::borrow::Cow<Workbook> = if let Some(name) = sheet {
+        let idx = wb
+            .sheet_index(name)
+            .ok_or_else(|| anyhow::anyhow!("sheet not found: {name}"))?;
+        let mut single = Workbook::empty();
+        single.sheets.push(wb.sheets[idx].clone());
+        single.styles = wb.styles.clone();
+        single.date_system = wb.date_system;
+        std::borrow::Cow::Owned(single)
+    } else {
+        std::borrow::Cow::Borrowed(wb)
+    };
+    core::save_path(&wb_to_write, &out_path)?;
+    eprintln!("Exported to {}", out_path.display());
+    Ok(())
+}
+
+/// Resolve the output path: explicit `out`, else `<input-stem>.<ext>`.
+fn derive_out_path(out: Option<&Path>, src_path: &str, format: ExportFormat) -> PathBuf {
+    match out {
         Some(p) => p.to_path_buf(),
         None => {
             let stem = if src_path == "-" {
@@ -672,35 +1297,7 @@ fn cmd_export(
             };
             PathBuf::from(format!("{}.{}", stem, format.extension()))
         }
-    };
-
-    match format {
-        ExportFormat::Csv => {
-            let sheet_idx = resolve_sheet_idx(wb, sheet)?;
-            let f = std::fs::File::create(&out_path)?;
-            core::csv::write_csv(wb, sheet_idx, f, &core::csv::CsvWriteOptions::default())?;
-        }
-        ExportFormat::Xlsx | ExportFormat::Xls => {
-            // For multi-sheet formats we may be writing all sheets or just one.
-            // If a specific sheet was requested we build a single-sheet workbook.
-            let wb_to_write: std::borrow::Cow<Workbook> = if let Some(name) = sheet {
-                let idx = wb
-                    .sheet_index(name)
-                    .ok_or_else(|| anyhow::anyhow!("sheet not found: {name}"))?;
-                let mut single = Workbook::empty();
-                single.sheets.push(wb.sheets[idx].clone());
-                single.styles = wb.styles.clone();
-                single.date_system = wb.date_system;
-                std::borrow::Cow::Owned(single)
-            } else {
-                std::borrow::Cow::Borrowed(wb)
-            };
-            core::save_path(&wb_to_write, &out_path)?;
-        }
     }
-
-    println!("Exported to {}", out_path.display());
-    Ok(())
 }
 
 /// Import a CSV and add/replace it as a sheet inside `target`.
@@ -932,6 +1529,628 @@ pub fn cmd_rename_sheet(wb: &mut Workbook, old: &str, new: &str) -> anyhow::Resu
     Ok(())
 }
 
+// ─── Data-manipulation & discovery verbs ─────────────────────────────────────
+
+/// Set the number-format code on every cell in `range`. Returns the count.
+pub fn cmd_format_set(
+    wb: &mut Workbook,
+    range: &str,
+    code: &str,
+    sheet: Option<&str>,
+) -> anyhow::Result<usize> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let rng = parse_range(wb, range)?;
+    let mut n = 0;
+    for (r, c) in rng.iter_cells() {
+        let mut style = wb.sheets[idx]
+            .style_at(r, c)
+            .and_then(|si| wb.styles.get(si).cloned())
+            .unwrap_or_default();
+        style.number_format = code.to_string();
+        style.number_format_id = None; // custom code; drop any built-in id
+        let new_idx = wb.styles.intern(style);
+        wb.sheets[idx].set_style(r, c, new_idx);
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Keyed, row-wise diff: match rows by the value in `key_col` and report rows
+/// added / removed / changed by key. Row 0 is treated as a header.
+pub fn cmd_diff_keyed(
+    wb1: &Workbook,
+    wb2: &Workbook,
+    key: &str,
+    sheet: Option<&str>,
+) -> anyhow::Result<bool> {
+    let i1 = resolve_sheet_idx(wb1, sheet)?;
+    let i2 = resolve_sheet_idx(wb2, sheet)?;
+    let k1 = resolve_col(wb1, i1, key)?;
+    let k2 = resolve_col(wb2, i2, key)?;
+    let (r1, c1) = wb1.sheets[i1].dimensions();
+    let (r2, c2) = wb2.sheets[i2].dimensions();
+    let ncols = c1.max(c2);
+
+    // Map key → row values (data rows only; row 0 is the header).
+    let collect = |wb: &Workbook, idx: usize, rows: u32, kcol: u32| {
+        let mut map: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for r in 1..rows {
+            let k = wb.display_cell(idx, r, kcol);
+            if k.is_empty() {
+                continue;
+            }
+            map.entry(k)
+                .or_insert_with(|| row_values(wb, idx, r, ncols));
+        }
+        map
+    };
+    let m1 = collect(wb1, i1, r1, k1);
+    let m2 = collect(wb2, i2, r2, k2);
+    let headers = row_values(wb1, i1, 0, ncols);
+
+    let mut found = false;
+    for (k, v2) in &m2 {
+        if !m1.contains_key(k) {
+            println!("+ {k}");
+            found = true;
+        } else {
+            let v1 = &m1[k];
+            let mut diffs = Vec::new();
+            for c in 0..ncols as usize {
+                let a = v1.get(c).map(String::as_str).unwrap_or("");
+                let b = v2.get(c).map(String::as_str).unwrap_or("");
+                if a != b {
+                    let label = headers
+                        .get(c)
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| core::addr::col_index_to_letters(c as u32));
+                    diffs.push(format!("{label}: {a} | {b}"));
+                }
+            }
+            if !diffs.is_empty() {
+                println!("~ {k}: {}", diffs.join(", "));
+                found = true;
+            }
+        }
+    }
+    for k in m1.keys() {
+        if !m2.contains_key(k) {
+            println!("- {k}");
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
+/// Append the data rows of `add` below `base`, aligning columns by header name.
+/// Returns the number of rows appended.
+pub fn cmd_append(
+    base: &mut Workbook,
+    add: &Workbook,
+    sheet: Option<&str>,
+) -> anyhow::Result<usize> {
+    let bi = resolve_sheet_idx(base, sheet)?;
+    let ai = resolve_sheet_idx(add, sheet)?;
+    let (b_rows, b_cols) = base.sheets[bi].dimensions();
+    let (a_rows, _a_cols) = add.sheets[ai].dimensions();
+
+    // Map each base column to the matching column in `add` (by header name).
+    let mut col_map: Vec<Option<u32>> = Vec::with_capacity(b_cols as usize);
+    for bc in 0..b_cols {
+        let bh = base.display_cell(bi, 0, bc);
+        col_map.push(if bh.is_empty() {
+            None
+        } else {
+            find_header(add, ai, &bh)
+        });
+    }
+
+    let mut appended = 0;
+    for ar in 1..a_rows {
+        let dest_row = b_rows + appended;
+        for (bc, mapped) in col_map.iter().enumerate() {
+            if let Some(ac) = mapped
+                && let Some(cell) = add.sheets[ai].get(ar, *ac)
+            {
+                let cell = cell.clone();
+                base.sheets[bi].set(dest_row, bc as u32, cell);
+            }
+        }
+        appended += 1;
+    }
+    Ok(appended as usize)
+}
+
+/// Group rows by `rows_col`, aggregate `values_col`, return a printable table.
+pub fn cmd_pivot(
+    wb: &Workbook,
+    rows_col: &str,
+    values_col: &str,
+    agg: Agg,
+    sheet: Option<&str>,
+) -> anyhow::Result<String> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let rcol = resolve_col(wb, idx, rows_col)?;
+    let vcol = resolve_col(wb, idx, values_col)?;
+    let (rows, _cols) = wb.sheets[idx].dimensions();
+
+    // key → (count, sum, min, max)
+    let mut groups: std::collections::BTreeMap<String, (u64, f64, f64, f64)> =
+        std::collections::BTreeMap::new();
+    for r in 1..rows {
+        let key = wb.display_cell(idx, r, rcol);
+        if key.is_empty() {
+            continue;
+        }
+        let entry = groups
+            .entry(key)
+            .or_insert((0, 0.0, f64::INFINITY, f64::NEG_INFINITY));
+        entry.0 += 1;
+        if let Some(n) = wb.sheets[idx].value(r, vcol).as_number() {
+            entry.1 += n;
+            entry.2 = entry.2.min(n);
+            entry.3 = entry.3.max(n);
+        }
+    }
+
+    let agg_name = match agg {
+        Agg::Sum => "sum",
+        Agg::Count => "count",
+        Agg::Mean => "mean",
+        Agg::Min => "min",
+        Agg::Max => "max",
+    };
+    let key_label = {
+        let h = wb.display_cell(idx, 0, rcol);
+        if h.is_empty() {
+            core::addr::col_index_to_letters(rcol)
+        } else {
+            h
+        }
+    };
+
+    let mut out = String::new();
+    out.push_str(&format!("{key_label}\t{agg_name}\n"));
+    for (k, (count, sum, min, max)) in &groups {
+        let v = match agg {
+            Agg::Sum => *sum,
+            Agg::Count => *count as f64,
+            Agg::Mean => {
+                if *count > 0 {
+                    *sum / *count as f64
+                } else {
+                    0.0
+                }
+            }
+            Agg::Min => *min,
+            Agg::Max => *max,
+        };
+        out.push_str(&format!(
+            "{k}\t{}\n",
+            crate::core::value::format_number_general(v)
+        ));
+    }
+    Ok(out.trim_end().to_string())
+}
+
+/// Stable multi-key sort of data rows (row 0 kept as a header).
+pub fn cmd_sort(
+    wb: &mut Workbook,
+    by: &[String],
+    desc: bool,
+    sheet: Option<&str>,
+) -> anyhow::Result<()> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let keys: Vec<u32> = by
+        .iter()
+        .map(|b| resolve_col(wb, idx, b))
+        .collect::<anyhow::Result<_>>()?;
+    let (rows, cols) = wb.sheets[idx].dimensions();
+    if rows <= 2 {
+        return Ok(()); // header + ≤1 data row: nothing to reorder
+    }
+
+    let mut snap = snapshot_rows(&wb.sheets[idx], 1, rows, cols);
+    // Stable sort by the key columns, comparing numerically when possible.
+    snap.sort_by(|a, b| {
+        for &k in &keys {
+            let av = display_of(&a.0, k);
+            let bv = display_of(&b.0, k);
+            let ord = cmp_values(&av, &bv);
+            if ord != std::cmp::Ordering::Equal {
+                return if desc { ord.reverse() } else { ord };
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
+    rewrite_rows(&mut wb.sheets[idx], 1, rows, cols, snap);
+    recalc_if_formulas(wb);
+    Ok(())
+}
+
+/// Drop duplicate data rows by key column(s) (keeps first). Row 0 is a header.
+pub fn cmd_dedup(wb: &mut Workbook, on: &[String], sheet: Option<&str>) -> anyhow::Result<usize> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let keys: Vec<u32> = on
+        .iter()
+        .map(|b| resolve_col(wb, idx, b))
+        .collect::<anyhow::Result<_>>()?;
+    let (rows, cols) = wb.sheets[idx].dimensions();
+    if rows <= 1 {
+        return Ok(0);
+    }
+
+    let snap = snapshot_rows(&wb.sheets[idx], 1, rows, cols);
+    let mut seen = std::collections::HashSet::new();
+    let mut kept = Vec::new();
+    let mut removed = 0;
+    for row in snap {
+        let sig = if keys.is_empty() {
+            (0..cols)
+                .map(|c| display_of(&row.0, c))
+                .collect::<Vec<_>>()
+                .join("\u{1}")
+        } else {
+            keys.iter()
+                .map(|&c| display_of(&row.0, c))
+                .collect::<Vec<_>>()
+                .join("\u{1}")
+        };
+        if seen.insert(sig) {
+            kept.push(row);
+        } else {
+            removed += 1;
+        }
+    }
+    rewrite_rows(&mut wb.sheets[idx], 1, rows, cols, kept);
+    recalc_if_formulas(wb);
+    Ok(removed)
+}
+
+/// Print rows matching `predicate`. Row 0 is copied as a header.
+pub fn cmd_filter(
+    wb: &Workbook,
+    predicate: &str,
+    sheet: Option<&str>,
+    opts: &render::ReadOpts,
+) -> anyhow::Result<String> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let (rows, cols) = wb.sheets[idx].dimensions();
+    let pred = Predicate::parse(predicate)?;
+    let col = resolve_col(wb, idx, &pred.col)?;
+
+    // Build a temp single-sheet workbook: header + matching rows, then render.
+    let mut tmp = Workbook::empty();
+    tmp.styles = wb.styles.clone();
+    tmp.date_system = wb.date_system;
+    let ti = tmp.add_sheet("filter");
+    let mut out_row = 0u32;
+    // Header row.
+    copy_row(&wb.sheets[idx], &mut tmp.sheets[ti], 0, out_row, cols);
+    out_row += 1;
+    for r in 1..rows {
+        if pred.matches(wb, idx, r, col) {
+            copy_row(&wb.sheets[idx], &mut tmp.sheets[ti], r, out_row, cols);
+            out_row += 1;
+        }
+    }
+    if out_row == 0 {
+        return Ok(String::new());
+    }
+    let range = core::CellRange::new(
+        core::CellAddress::new(0, 0),
+        core::CellAddress::new(out_row - 1, cols.saturating_sub(1)),
+    );
+    Ok(render::render_range(&tmp, ti, range, opts))
+}
+
+/// Inner-join two sheets on a key column and render the combined rows.
+pub fn cmd_join(
+    wb1: &Workbook,
+    wb2: &Workbook,
+    on: &str,
+    opts: &render::ReadOpts,
+) -> anyhow::Result<String> {
+    let i1 = resolve_sheet_idx(wb1, None)?;
+    let i2 = resolve_sheet_idx(wb2, None)?;
+    let k1 = resolve_col(wb1, i1, on)?;
+    let k2 = resolve_col(wb2, i2, on)?;
+    let (r1, c1) = wb1.sheets[i1].dimensions();
+    let (r2, c2) = wb2.sheets[i2].dimensions();
+
+    // Index right-hand data rows by key.
+    let mut rhs: std::collections::HashMap<String, Vec<u32>> = std::collections::HashMap::new();
+    for r in 1..r2 {
+        let k = wb2.display_cell(i2, r, k2);
+        if !k.is_empty() {
+            rhs.entry(k).or_default().push(r);
+        }
+    }
+
+    let mut tmp = Workbook::empty();
+    let ti = tmp.add_sheet("join");
+    let total_cols = c1 + c2;
+    // Header: left headers then right headers.
+    for c in 0..c1 {
+        tmp.sheets[ti].set(0, c, Cell::Text(wb1.display_cell(i1, 0, c)));
+    }
+    for c in 0..c2 {
+        tmp.sheets[ti].set(0, c1 + c, Cell::Text(wb2.display_cell(i2, 0, c)));
+    }
+    let mut out_row = 1u32;
+    for lr in 1..r1 {
+        let k = wb1.display_cell(i1, lr, k1);
+        let Some(matches) = rhs.get(&k) else { continue };
+        for &rr in matches {
+            for c in 0..c1 {
+                tmp.sheets[ti].set(out_row, c, Cell::from_value(wb1.sheets[i1].value(lr, c)));
+            }
+            for c in 0..c2 {
+                tmp.sheets[ti].set(
+                    out_row,
+                    c1 + c,
+                    Cell::from_value(wb2.sheets[i2].value(rr, c)),
+                );
+            }
+            out_row += 1;
+        }
+    }
+    if out_row <= 1 && total_cols == 0 {
+        return Ok(String::new());
+    }
+    let range = core::CellRange::new(
+        core::CellAddress::new(0, 0),
+        core::CellAddress::new(out_row.saturating_sub(1), total_cols.saturating_sub(1)),
+    );
+    Ok(render::render_range(&tmp, ti, range, opts))
+}
+
+/// Summarize a column. Row 0 is treated as a header (excluded from stats).
+pub fn cmd_profile(wb: &Workbook, column: &str, sheet: Option<&str>) -> anyhow::Result<String> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let col = resolve_col(wb, idx, column)?;
+    let (rows, _cols) = wb.sheets[idx].dimensions();
+
+    let mut count = 0u64;
+    let mut nulls = 0u64;
+    let mut numeric = 0u64;
+    let mut text = 0u64;
+    let mut text_numbers = 0u64;
+    let mut sum = 0.0;
+    let mut min = f64::INFINITY;
+    let mut max = f64::NEG_INFINITY;
+    let mut distinct = std::collections::HashSet::new();
+
+    for r in 1..rows {
+        let v = wb.sheets[idx].value(r, col);
+        match v {
+            crate::core::value::CellValue::Empty => {
+                nulls += 1;
+                continue;
+            }
+            crate::core::value::CellValue::Number(n) => {
+                numeric += 1;
+                sum += n;
+                min = min.min(n);
+                max = max.max(n);
+            }
+            crate::core::value::CellValue::Text(ref t) => {
+                text += 1;
+                if crate::core::formula::coerce::parse_number_text(t).is_some() {
+                    text_numbers += 1;
+                }
+            }
+            _ => {}
+        }
+        count += 1;
+        distinct.insert(wb.display_cell(idx, r, col));
+    }
+
+    let label = {
+        let h = wb.display_cell(idx, 0, col);
+        if h.is_empty() {
+            core::addr::col_index_to_letters(col)
+        } else {
+            h
+        }
+    };
+    let mut out = String::new();
+    out.push_str(&format!("column:   {label}\n"));
+    out.push_str(&format!("count:    {count}\n"));
+    out.push_str(&format!("nulls:    {nulls}\n"));
+    out.push_str(&format!("numeric:  {numeric}\n"));
+    out.push_str(&format!("text:     {text}\n"));
+    out.push_str(&format!("distinct: {}\n", distinct.len()));
+    if numeric > 0 {
+        let g = crate::core::value::format_number_general;
+        out.push_str(&format!("sum:      {}\n", g(sum)));
+        out.push_str(&format!("mean:     {}\n", g(sum / numeric as f64)));
+        out.push_str(&format!("min:      {}\n", g(min)));
+        out.push_str(&format!("max:      {}\n", g(max)));
+    }
+    if text_numbers > 0 {
+        out.push_str(&format!(
+            "WARNING:  {text_numbers} value(s) are numbers stored as text \
+             (SUM/AVERAGE ignore them) — run `xls to-number` to fix\n"
+        ));
+    }
+    Ok(out.trim_end().to_string())
+}
+
+/// Print cells whose displayed value contains `pattern` (case-insensitive),
+/// with their addresses. Returns whether any matched.
+pub fn cmd_grep(wb: &Workbook, pattern: &str, sheet: Option<&str>) -> anyhow::Result<bool> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let (rows, cols) = wb.sheets[idx].dimensions();
+    let needle = pattern.to_lowercase();
+    let sheet_name = &wb.sheets[idx].name;
+    let mut found = false;
+    for r in 0..rows {
+        let mut hits = Vec::new();
+        for c in 0..cols {
+            let v = wb.display_cell(idx, r, c);
+            if !v.is_empty() && v.to_lowercase().contains(&needle) {
+                hits.push((c, v));
+            }
+        }
+        if !hits.is_empty() {
+            found = true;
+            for (c, v) in hits {
+                let addr = format!("{}{}", core::addr::col_index_to_letters(c), r + 1);
+                println!("{sheet_name}!{addr}\t{v}");
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Render the first or last `count` rows of a sheet.
+pub fn cmd_head_tail(
+    wb: &Workbook,
+    count: u32,
+    sheet: Option<&str>,
+    tail: bool,
+    opts: &render::ReadOpts,
+) -> anyhow::Result<String> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let (rows, cols) = wb.sheets[idx].dimensions();
+    if rows == 0 || cols == 0 {
+        return Ok(String::new());
+    }
+    let (start, end) = if tail {
+        (rows.saturating_sub(count), rows - 1)
+    } else {
+        (0, count.min(rows) - 1)
+    };
+    let range = core::CellRange::new(
+        core::CellAddress::new(start, 0),
+        core::CellAddress::new(end, cols - 1),
+    );
+    Ok(render::render_range(wb, idx, range, opts))
+}
+
+/// Apply many `CELL=VALUE` edits in one open/save. Returns the count applied.
+pub fn cmd_batch(wb: &mut Workbook, sets: &[String], sheet: Option<&str>) -> anyhow::Result<usize> {
+    for s in sets {
+        let (cellref, value) = s
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("expected CELL=VALUE, got '{s}'"))?;
+        let (sidx, a1) = if cellref.contains('!') {
+            let (i, a) = split_sheet_cell(wb, cellref);
+            (i, a.to_string())
+        } else {
+            (resolve_sheet_idx(wb, sheet)?, cellref.trim().to_string())
+        };
+        let addr = core::CellAddress::parse_a1(&a1)
+            .ok_or_else(|| anyhow::anyhow!("invalid cell reference: {a1}"))?;
+        let cell = parse_value_string(value);
+        wb.sheet_mut(sidx)
+            .ok_or_else(|| anyhow::anyhow!("sheet index {sidx} out of range"))?
+            .set(addr.row, addr.col, cell);
+    }
+    recalc_if_formulas(wb);
+    Ok(sets.len())
+}
+
+/// Auto-fit column widths to content. Returns the number of columns fitted.
+pub fn cmd_autofit(
+    wb: &mut Workbook,
+    cols: Option<&str>,
+    sheet: Option<&str>,
+) -> anyhow::Result<usize> {
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let (rows, ncols) = wb.sheets[idx].dimensions();
+    let (c0, c1) = match cols {
+        Some(spec) => parse_col_range(spec)?,
+        None => (0, ncols.saturating_sub(1)),
+    };
+    let mut fitted = 0;
+    for c in c0..=c1 {
+        let mut width = 0usize;
+        for r in 0..rows {
+            width = width.max(wb.display_cell(idx, r, c).chars().count());
+        }
+        // Excel widths are ~character units; pad a little, clamp to a sane range.
+        let w = ((width + 2).clamp(3, 120)) as f64;
+        let info = wb.sheets[idx].columns.entry(c).or_default();
+        info.width = Some(w);
+        fitted += 1;
+    }
+    Ok(fitted)
+}
+
+/// Styling options for the `style` command.
+pub struct StyleOpts<'a> {
+    pub bold: bool,
+    pub italic: bool,
+    pub color: Option<&'a str>,
+    pub bg: Option<&'a str>,
+}
+
+/// Apply bold/italic/colors to every cell in a range. Returns the count.
+pub fn cmd_style(
+    wb: &mut Workbook,
+    range: &str,
+    opts: &StyleOpts,
+    sheet: Option<&str>,
+) -> anyhow::Result<usize> {
+    use crate::core::styles::{Color, FillPattern};
+    let idx = resolve_sheet_idx(wb, sheet)?;
+    let rng = parse_range(wb, range)?;
+    let font_color = opts.color.map(parse_hex_color).transpose()?;
+    let bg_color = opts.bg.map(parse_hex_color).transpose()?;
+
+    let mut n = 0;
+    for (r, c) in rng.iter_cells() {
+        let mut style = wb.sheets[idx]
+            .style_at(r, c)
+            .and_then(|si| wb.styles.get(si).cloned())
+            .unwrap_or_default();
+        if opts.bold {
+            style.font.bold = true;
+        }
+        if opts.italic {
+            style.font.italic = true;
+        }
+        if let Some(rgb) = font_color {
+            style.font.color = Color::rgb(rgb);
+        }
+        if let Some(rgb) = bg_color {
+            style.fill.pattern = FillPattern::Solid;
+            style.fill.fg = Color::rgb(rgb);
+        }
+        let new_idx = wb.styles.intern(style);
+        wb.sheets[idx].set_style(r, c, new_idx);
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Parse an `RRGGBB` hex color into an opaque ARGB value.
+fn parse_hex_color(s: &str) -> anyhow::Result<u32> {
+    let h = s.trim().trim_start_matches('#');
+    let rgb = u32::from_str_radix(h, 16)
+        .map_err(|_| anyhow::anyhow!("invalid hex color '{s}' (expected RRGGBB)"))?;
+    if h.len() != 6 {
+        anyhow::bail!("invalid hex color '{s}' (expected 6 hex digits, RRGGBB)");
+    }
+    Ok(0xFF00_0000 | rgb)
+}
+
+/// Parse a column spec to a 0-based inclusive `(start, end)` index pair.
+/// Accepts `B`, `B:D`, or a 1-based number.
+fn parse_col_range(spec: &str) -> anyhow::Result<(u32, u32)> {
+    let spec = spec.trim();
+    if let Some((a, b)) = spec.split_once(':') {
+        Ok((parse_column(a)?, parse_column(b)?))
+    } else {
+        let c = parse_column(spec)?;
+        Ok((c, c))
+    }
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Split a `Sheet!A1` (or bare `A1`) reference.  Returns (sheet_index, a1_str).
@@ -1042,6 +2261,215 @@ fn resolve_sheet_idx(wb: &Workbook, sheet: Option<&str>) -> anyhow::Result<usize
 /// Format a 0-based (row, col) as an A1 string.
 fn cell_addr_str(row: u32, col: u32) -> String {
     format!("{}{}", core::addr::col_index_to_letters(col), row + 1)
+}
+
+/// Resolve a column spec to a 0-based index: a header name (row 0,
+/// case-insensitive) takes precedence, else a column letter (`H` or `H:H`).
+fn resolve_col(wb: &Workbook, sheet_idx: usize, spec: &str) -> anyhow::Result<u32> {
+    let trimmed = spec.trim();
+    if let Some(c) = find_header(wb, sheet_idx, trimmed) {
+        return Ok(c);
+    }
+    let letters = trimmed.split(':').next().unwrap_or(trimmed);
+    if !letters.is_empty()
+        && letters.chars().all(|c| c.is_ascii_alphabetic())
+        && let Some(c) = core::addr::col_letters_to_index(&letters.to_ascii_uppercase())
+    {
+        return Ok(c);
+    }
+    anyhow::bail!("column not found (not a header name or column letter): {spec}")
+}
+
+/// Find a column by header name (row 0, case-insensitive).
+fn find_header(wb: &Workbook, sheet_idx: usize, name: &str) -> Option<u32> {
+    let (_, cols) = wb.sheets.get(sheet_idx)?.dimensions();
+    (0..cols).find(|&c| wb.display_cell(sheet_idx, 0, c).eq_ignore_ascii_case(name))
+}
+
+/// Display values of one row across `ncols` columns.
+fn row_values(wb: &Workbook, sheet_idx: usize, row: u32, ncols: u32) -> Vec<String> {
+    (0..ncols)
+        .map(|c| wb.display_cell(sheet_idx, row, c))
+        .collect()
+}
+
+/// A snapshot of one row: per-column cell and style index.
+type RowSnap = (Vec<Option<Cell>>, Vec<Option<u32>>);
+
+/// Snapshot data rows `start..end` (exclusive end) with their cells and styles.
+fn snapshot_rows(sheet: &core::Sheet, start: u32, end: u32, cols: u32) -> Vec<RowSnap> {
+    (start..end)
+        .map(|r| {
+            let cells = (0..cols).map(|c| sheet.get(r, c).cloned()).collect();
+            let styles = (0..cols).map(|c| sheet.style_at(r, c)).collect();
+            (cells, styles)
+        })
+        .collect()
+}
+
+/// Clear data rows `start..end` then write `snap` back consecutively from `start`.
+fn rewrite_rows(sheet: &mut core::Sheet, start: u32, end: u32, cols: u32, snap: Vec<RowSnap>) {
+    if cols == 0 || end <= start {
+        return;
+    }
+    let range = core::CellRange::new(
+        core::CellAddress::new(start, 0),
+        core::CellAddress::new(end - 1, cols - 1),
+    );
+    sheet.clear_range(range);
+    for (i, (cells, styles)) in snap.into_iter().enumerate() {
+        let r = start + i as u32;
+        for c in 0..cols as usize {
+            if let Some(cell) = &cells[c] {
+                sheet.set(r, c as u32, cell.clone());
+            }
+            if let Some(si) = styles[c] {
+                sheet.set_style(r, c as u32, si);
+            }
+        }
+    }
+}
+
+/// Display string of a snapshot row's column.
+fn display_of(cells: &[Option<Cell>], col: u32) -> String {
+    cells
+        .get(col as usize)
+        .and_then(|o| o.as_ref())
+        .map(|cell| cell.value().to_display_string())
+        .unwrap_or_default()
+}
+
+/// Order two display strings numerically when both parse as numbers, else lexically.
+fn cmp_values(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        _ => a.cmp(b),
+    }
+}
+
+/// Copy a row (cells + style indices) from `src` to `dst`. Style indices are
+/// assumed to share a table (callers clone `wb.styles` into the temp workbook).
+fn copy_row(src: &core::Sheet, dst: &mut core::Sheet, src_r: u32, dst_r: u32, cols: u32) {
+    for c in 0..cols {
+        if let Some(cell) = src.get(src_r, c) {
+            dst.set(dst_r, c, cell.clone());
+        }
+        if let Some(si) = src.style_at(src_r, c) {
+            dst.set_style(dst_r, c, si);
+        }
+    }
+}
+
+/// Comparison operator for `filter` predicates.
+#[derive(Clone, Copy)]
+enum PredOp {
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+    Contains,
+    IsNumber,
+    IsText,
+}
+
+/// A parsed `filter` predicate: `<col> <op> <rhs>`, or `<col>:number|text`.
+struct Predicate {
+    col: String,
+    op: PredOp,
+    rhs: String,
+}
+
+impl Predicate {
+    fn parse(s: &str) -> anyhow::Result<Predicate> {
+        // Type predicates: `<col>:number` / `<col>:text`.
+        if let Some((c, kind)) = s.split_once(':') {
+            match kind.trim().to_ascii_lowercase().as_str() {
+                "number" => {
+                    return Ok(Predicate {
+                        col: c.trim().to_string(),
+                        op: PredOp::IsNumber,
+                        rhs: String::new(),
+                    });
+                }
+                "text" => {
+                    return Ok(Predicate {
+                        col: c.trim().to_string(),
+                        op: PredOp::IsText,
+                        rhs: String::new(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        // Comparison operators, longest symbols first.
+        for (sym, op) in [
+            (">=", PredOp::Ge),
+            ("<=", PredOp::Le),
+            ("!=", PredOp::Ne),
+            ("==", PredOp::Eq),
+            ("~", PredOp::Contains),
+            (">", PredOp::Gt),
+            ("<", PredOp::Lt),
+        ] {
+            if let Some(pos) = s.find(sym) {
+                let col = s[..pos].trim().to_string();
+                let rhs = s[pos + sym.len()..].trim().to_string();
+                if col.is_empty() {
+                    anyhow::bail!("predicate is missing a column: '{s}'");
+                }
+                return Ok(Predicate { col, op, rhs });
+            }
+        }
+        anyhow::bail!("could not parse predicate: '{s}'")
+    }
+
+    fn matches(&self, wb: &Workbook, sheet_idx: usize, row: u32, col: u32) -> bool {
+        use std::cmp::Ordering;
+        let v = wb.sheets[sheet_idx].value(row, col);
+        match self.op {
+            PredOp::IsNumber => matches!(v, CellValue::Number(_)),
+            PredOp::IsText => matches!(v, CellValue::Text(_)),
+            PredOp::Contains => wb
+                .display_cell(sheet_idx, row, col)
+                .to_lowercase()
+                .contains(&self.rhs.to_lowercase()),
+            _ => {
+                let numeric = match (&v, self.rhs.parse::<f64>()) {
+                    (CellValue::Number(x), Ok(y)) => Some((*x, y)),
+                    _ => None,
+                };
+                match numeric {
+                    Some((x, y)) => {
+                        let o = x.partial_cmp(&y).unwrap_or(Ordering::Equal);
+                        match self.op {
+                            PredOp::Eq => o == Ordering::Equal,
+                            PredOp::Ne => o != Ordering::Equal,
+                            PredOp::Gt => o == Ordering::Greater,
+                            PredOp::Ge => o != Ordering::Less,
+                            PredOp::Lt => o == Ordering::Less,
+                            PredOp::Le => o != Ordering::Greater,
+                            _ => false,
+                        }
+                    }
+                    None => {
+                        let disp = wb.display_cell(sheet_idx, row, col);
+                        let (a, b) = (disp.as_str(), self.rhs.as_str());
+                        match self.op {
+                            PredOp::Eq => a == b,
+                            PredOp::Ne => a != b,
+                            PredOp::Gt => a > b,
+                            PredOp::Ge => a >= b,
+                            PredOp::Lt => a < b,
+                            PredOp::Le => a <= b,
+                            _ => false,
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -1159,7 +2587,10 @@ mod tests {
     #[test]
     fn eval_constant_formula() {
         let mut wb = Workbook::new();
-        assert_eq!(cmd_eval(&mut wb, "=1+2", None).unwrap(), "3");
+        assert_eq!(
+            cmd_eval(&mut wb, "=1+2", None, &render::ReadOpts::default()).unwrap(),
+            "3"
+        );
     }
 
     #[test]
@@ -1170,7 +2601,10 @@ mod tests {
             s.set_a1("A1", Cell::Number(10.0));
             s.set_a1("A2", Cell::Number(20.0));
         }
-        assert_eq!(cmd_eval(&mut wb, "=SUM(A1:A2)", None).unwrap(), "30");
+        assert_eq!(
+            cmd_eval(&mut wb, "=SUM(A1:A2)", None, &render::ReadOpts::default()).unwrap(),
+            "30"
+        );
     }
 
     #[test]
@@ -1182,7 +2616,13 @@ mod tests {
             s.set_a1("A2", Cell::Number(20.0));
         }
         // Parse the at= flag as a CellRef without error.
-        let r = cmd_eval(&mut wb, "=SUM(A1:A2)", Some("Sheet1!B5")).unwrap();
+        let r = cmd_eval(
+            &mut wb,
+            "=SUM(A1:A2)",
+            Some("Sheet1!B5"),
+            &render::ReadOpts::default(),
+        )
+        .unwrap();
         // SUM(A1:A2) is not relative to the context cell so the result is 30.
         assert_eq!(r, "30");
     }
@@ -1193,7 +2633,15 @@ mod tests {
     fn export_to_csv() {
         let wb = make_simple_wb();
         let out = tmp_path("cli_test_export.csv");
-        cmd_export(&wb, "source.xlsx", ExportFormat::Csv, None, Some(&out)).unwrap();
+        cmd_export(
+            &wb,
+            "source.xlsx",
+            ExportFormat::Csv,
+            None,
+            Some(&out),
+            &RawArgs::default(),
+        )
+        .unwrap();
         let content = std::fs::read_to_string(&out).unwrap();
         assert!(content.contains("hello"));
         let _ = std::fs::remove_file(&out);
@@ -1222,7 +2670,15 @@ mod tests {
     fn export_to_xlsx_and_reimport() {
         let wb = make_simple_wb();
         let out = tmp_path("cli_test_export.xlsx");
-        cmd_export(&wb, "src.csv", ExportFormat::Xlsx, None, Some(&out)).unwrap();
+        cmd_export(
+            &wb,
+            "src.csv",
+            ExportFormat::Xlsx,
+            None,
+            Some(&out),
+            &RawArgs::default(),
+        )
+        .unwrap();
         // Re-open and verify a cell.
         let wb2 = core::open_path(&out).unwrap();
         assert_eq!(cmd_get(&wb2, "A2").unwrap(), "hello");
@@ -1383,5 +2839,247 @@ mod tests {
         let wb3 = core::open_path(&path).unwrap();
         assert_eq!(cmd_get(&wb3, "B1").unwrap(), "777");
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ── data-manipulation & discovery verbs ──────────────────────────────────
+
+    /// A small bank-statement-like workbook with a header row.
+    fn make_table_wb() -> Workbook {
+        let mut wb = Workbook::new();
+        let s = wb.sheet_mut(0).unwrap();
+        s.set_a1("A1", Cell::Text("desc".into()));
+        s.set_a1("B1", Cell::Text("category".into()));
+        s.set_a1("C1", Cell::Text("amount".into()));
+        let rows = [
+            ("PETROL", "fuel", 1200.0),
+            ("WAZIRX", "crypto", 5000.0),
+            ("PETROL2", "fuel", 800.0),
+            ("WAZIRX2", "crypto", 2500.0),
+        ];
+        for (i, (d, c, a)) in rows.iter().enumerate() {
+            let r = i as u32 + 2; // rows 2..=5
+            s.set_a1(&format!("A{r}"), Cell::Text((*d).into()));
+            s.set_a1(&format!("B{r}"), Cell::Text((*c).into()));
+            s.set_a1(&format!("C{r}"), Cell::Number(*a));
+        }
+        wb
+    }
+
+    #[test]
+    fn read_range_and_single() {
+        let wb = make_table_wb();
+        let opts = render::ReadOpts {
+            format: render::OutFormat::Csv,
+            ..Default::default()
+        };
+        let out = cmd_read(&wb, "A1:C2", &opts).unwrap();
+        assert_eq!(out, "desc,category,amount\nPETROL,fuel,1200");
+        assert_eq!(
+            cmd_read(&wb, "C2", &render::ReadOpts::default()).unwrap(),
+            "1200"
+        );
+    }
+
+    #[test]
+    fn pivot_sum_and_count() {
+        let wb = make_table_wb();
+        assert_eq!(
+            cmd_pivot(&wb, "category", "amount", Agg::Sum, None).unwrap(),
+            "category\tsum\ncrypto\t7500\nfuel\t2000"
+        );
+        assert_eq!(
+            cmd_pivot(&wb, "category", "amount", Agg::Count, None).unwrap(),
+            "category\tcount\ncrypto\t2\nfuel\t2"
+        );
+    }
+
+    #[test]
+    fn sort_by_amount_desc_keeps_header() {
+        let mut wb = make_table_wb();
+        cmd_sort(&mut wb, &["amount".to_string()], true, None).unwrap();
+        assert_eq!(cmd_get(&wb, "A1").unwrap(), "desc"); // header pinned
+        assert_eq!(cmd_get(&wb, "C2").unwrap(), "5000"); // largest first
+        assert_eq!(cmd_get(&wb, "C5").unwrap(), "800"); // smallest last
+    }
+
+    #[test]
+    fn dedup_on_category() {
+        let mut wb = make_table_wb();
+        let removed = cmd_dedup(&mut wb, &["category".to_string()], None).unwrap();
+        assert_eq!(removed, 2);
+        assert_eq!(cmd_get(&wb, "B2").unwrap(), "fuel");
+        assert_eq!(cmd_get(&wb, "B3").unwrap(), "crypto");
+        assert_eq!(cmd_get(&wb, "B4").unwrap(), ""); // rows pulled up
+    }
+
+    #[test]
+    fn filter_numeric_and_type() {
+        let wb = make_table_wb();
+        let opts = render::ReadOpts {
+            format: render::OutFormat::Csv,
+            ..Default::default()
+        };
+        let out = cmd_filter(&wb, "amount>1000", None, &opts).unwrap();
+        assert!(out.contains("PETROL,fuel,1200"));
+        assert!(out.contains("WAZIRX,crypto,5000"));
+        assert!(!out.contains(",800"));
+        let out2 = cmd_filter(&wb, "amount:number", None, &opts).unwrap();
+        assert_eq!(out2.lines().count(), 5); // header + 4 numeric rows
+    }
+
+    #[test]
+    fn profile_flags_text_numbers() {
+        let mut wb = Workbook::new();
+        let s = wb.sheet_mut(0).unwrap();
+        s.set_a1("A1", Cell::Text("amount".into()));
+        s.set_a1("A2", Cell::Text("6,000.00".into())); // text-stored number
+        s.set_a1("A3", Cell::Number(100.0));
+        let out = cmd_profile(&wb, "amount", None).unwrap();
+        assert!(out.contains("numbers stored as text"), "{out}");
+    }
+
+    #[test]
+    fn keyed_diff_reports_changes() {
+        let mut a = make_table_wb();
+        a.sheet_mut(0)
+            .unwrap()
+            .set_a1("D1", Cell::Text("id".into()));
+        for r in 2..=5 {
+            a.sheet_mut(0)
+                .unwrap()
+                .set_a1(&format!("D{r}"), Cell::Number((r - 1) as f64));
+        }
+        let mut b = a.clone();
+        b.sheet_mut(0).unwrap().set_a1("C3", Cell::Number(9999.0)); // change
+        b.sheet_mut(0)
+            .unwrap()
+            .clear_range(core::CellRange::parse_a1("A5:D5").unwrap()); // drop id=4
+        assert!(cmd_diff_keyed(&a, &b, "id", None).unwrap());
+        // identical → no diff
+        assert!(!cmd_diff_keyed(&a, &a, "id", None).unwrap());
+    }
+
+    #[test]
+    fn append_aligns_by_header() {
+        let mut base = make_table_wb();
+        let mut add = Workbook::new();
+        let s = add.sheet_mut(0).unwrap();
+        // Different column order than base.
+        s.set_a1("A1", Cell::Text("amount".into()));
+        s.set_a1("B1", Cell::Text("desc".into()));
+        s.set_a1("C1", Cell::Text("category".into()));
+        s.set_a1("A2", Cell::Number(42.0));
+        s.set_a1("B2", Cell::Text("NEWTXN".into()));
+        s.set_a1("C2", Cell::Text("misc".into()));
+        let n = cmd_append(&mut base, &add, None).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(cmd_get(&base, "A6").unwrap(), "NEWTXN");
+        assert_eq!(cmd_get(&base, "B6").unwrap(), "misc");
+        assert_eq!(cmd_get(&base, "C6").unwrap(), "42");
+    }
+
+    #[test]
+    fn join_inner_on_key() {
+        let left = make_table_wb();
+        let mut right = Workbook::new();
+        let s = right.sheet_mut(0).unwrap();
+        s.set_a1("A1", Cell::Text("category".into()));
+        s.set_a1("B1", Cell::Text("budget".into()));
+        s.set_a1("A2", Cell::Text("fuel".into()));
+        s.set_a1("B2", Cell::Number(3000.0));
+        let opts = render::ReadOpts {
+            format: render::OutFormat::Csv,
+            ..Default::default()
+        };
+        let out = cmd_join(&left, &right, "category", &opts).unwrap();
+        assert!(out.contains("PETROL,fuel,1200,fuel,3000"));
+        assert!(!out.contains("crypto"));
+    }
+
+    #[test]
+    fn batch_applies_all_edits() {
+        let mut wb = Workbook::new();
+        let n = cmd_batch(
+            &mut wb,
+            &[
+                "A1=hello".to_string(),
+                "B2=42".to_string(),
+                "C3==1+1".to_string(),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(n, 3);
+        assert_eq!(cmd_get(&wb, "A1").unwrap(), "hello");
+        assert_eq!(cmd_get(&wb, "B2").unwrap(), "42");
+        assert_eq!(cmd_get(&wb, "C3").unwrap(), "2"); // formula evaluated
+    }
+
+    #[test]
+    fn format_set_then_introspect() {
+        let mut wb = make_table_wb();
+        let n = cmd_format_set(&mut wb, "C2:C5", "#,##0.00", None).unwrap();
+        assert_eq!(n, 4);
+        let (idx, a1) = split_sheet_cell(&wb, "C2");
+        let addr = core::CellAddress::parse_a1(a1).unwrap();
+        assert_eq!(
+            render::describe_number_format(&wb, idx, addr.row, addr.col),
+            "NUMBER #,##0.00"
+        );
+    }
+
+    #[test]
+    fn resolve_col_header_or_letter() {
+        let wb = make_table_wb();
+        assert_eq!(resolve_col(&wb, 0, "amount").unwrap(), 2);
+        assert_eq!(resolve_col(&wb, 0, "C").unwrap(), 2);
+        assert_eq!(resolve_col(&wb, 0, "A:A").unwrap(), 0);
+        // A spec that is neither a known header nor valid column letters errors.
+        assert!(resolve_col(&wb, 0, "1!").is_err());
+    }
+
+    #[test]
+    fn eval_array_renders_grid() {
+        let mut wb = make_table_wb();
+        let opts = render::ReadOpts {
+            format: render::OutFormat::Csv,
+            ..Default::default()
+        };
+        let out = cmd_eval(&mut wb, "=C2:C3", None, &opts).unwrap();
+        assert_eq!(out, "1200\n5000");
+    }
+
+    #[test]
+    fn autofit_sets_widths() {
+        let mut wb = make_table_wb();
+        cmd_autofit(&mut wb, None, None).unwrap();
+        // Column A's widest content is "PETROL2" (7 chars) → 7 + 2 padding.
+        let w = wb.sheets[0].columns.get(&0).and_then(|ci| ci.width);
+        assert_eq!(w, Some(9.0));
+    }
+
+    #[test]
+    fn style_applies_bold_and_color() {
+        let mut wb = make_table_wb();
+        let opts = StyleOpts {
+            bold: true,
+            italic: false,
+            color: Some("FF0000"),
+            bg: None,
+        };
+        let n = cmd_style(&mut wb, "A1:C1", &opts, None).unwrap();
+        assert_eq!(n, 3);
+        let si = wb.sheets[0].style_at(0, 0).unwrap();
+        let st = wb.styles.get(si).unwrap();
+        assert!(st.font.bold);
+        assert_eq!(st.font.color, crate::core::styles::Color::rgb(0xFFFF_0000));
+    }
+
+    #[test]
+    fn parse_hex_color_validates() {
+        assert_eq!(parse_hex_color("FF0000").unwrap(), 0xFFFF_0000);
+        assert_eq!(parse_hex_color("#00FF00").unwrap(), 0xFF00_FF00);
+        assert!(parse_hex_color("xyz").is_err());
+        assert!(parse_hex_color("FFF").is_err()); // wrong length
     }
 }

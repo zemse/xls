@@ -52,27 +52,54 @@ cargo install --path .
 # Read / inspect
 xls info report.xlsx                 # format, sheets, dimensions, date system
 xls get report.xlsx Sheet1!B2        # print a cell's displayed value
+xls get report.xlsx 'A1:J200' --format csv   # dump a range (table|csv|tsv|json|jsonl|md)
+xls get report.xlsx 'A1:J200' --format json --header  # array of objects keyed by header row
+xls get report.xlsx 'A1:J200' --raw --dates iso       # stored values; dates as ISO/serial
 xls eval data.csv '=AVERAGE(A1:A10)' # evaluate a formula against a file
-xls diff before.xlsx after.xlsx      # cell-by-cell diff (exit 1 on differences)
+xls eval data.csv '=C2:C9' --format csv               # array results print as a grid
+xls format report.xlsx C2            # print a cell's number format (DATE/NUMBER/GENERAL)
+xls head report.xlsx -n 20           # first / last N rows (head / tail)
+xls grep report.xlsx ZANMAI          # matching cells with their addresses
+xls profile report.xlsx amount       # column stats + "numbers stored as text" warning
+xls diff before.xlsx after.xlsx --key date  # keyed row diff (omit --key for cell-by-cell)
+
+# Reshape / combine (read-only verbs print to stdout)
+xls pivot report.xlsx --rows category --values amount --agg sum   # group + aggregate
+xls filter report.xlsx 'amount>1000' --format csv                 # rows matching a predicate
+xls join a.xlsx b.xlsx --on id       # inner-join two sheets on a key
 
 # Write / mutate (each edits in place and saves)
 xls new book.xlsx                    # create an empty workbook
 xls set report.xlsx A1 '=SUM(B:B)'   # set a cell (formula/number/text), recalc, save
+xls batch report.xlsx --set A1=1 --set B2=hi   # many edits, one atomic open/save
 xls clear report.xlsx A1:B10         # clear a range
 xls fill report.xlsx A1:A10 0        # set a whole range to one value
+xls sort report.xlsx --by amount --desc        # stable multi-key sort (header kept)
+xls dedup report.xlsx --on id        # drop duplicate rows by key column(s)
+xls append base.xlsx new.xlsx        # append rows, aligned by header name
 xls to-number report.xlsx H1:H200    # force-convert any numeric text in a range
+xls format-set report.xlsx C2:C154 'dd/mm/yyyy'   # set a number format
+xls autofit report.xlsx              # fit column widths to content
+xls style report.xlsx A1:D1 --bold --bg FFFF00    # basic styling
 xls copy report.xlsx A1:B3 D1        # copy a range to an anchor (move = copy+clear)
 xls insert-row report.xlsx 3 -n 2    # insert 2 blank rows before row 3
 xls delete-col report.xlsx C         # delete column C (letter or number)
 xls add-sheet report.xlsx Summary    # add / delete / rename sheets
 xls rename-sheet report.xlsx Sheet1 Data
 
+# Safety flags on any mutating command
+xls set report.xlsx A1 x --dry-run   # print the diff, write nothing
+xls set report.xlsx A1 x --backup    # write report.xlsx.bak first
+xls set report.xlsx A1 x --output copy.xlsx        # write a copy, leave the input
+
 # Convert / import / interactive
 xls export old.xls --format xlsx     # convert between formats
+xls export report.xlsx -f csv -o -   # stream a text format to stdout
 xls import data.csv --into book.xlsx # add a CSV as a sheet
 xls open book.xlsx                    # launch the interactive TUI
 
-cat data.csv | xls eval - '=SUM(A:A)' # read CSV from stdin with `-`
+cat data.csv | xls eval - '=SUM(A:A)'              # read CSV from stdin with `-`
+cat data.csv | xls set - A1 x --output out.csv     # stdin write needs --output
 
 # Password-protected (encrypted) workbooks
 xls info statement.xlsx              # without -p: reports the encryption scheme
