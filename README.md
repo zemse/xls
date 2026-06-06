@@ -42,7 +42,7 @@ external runtime.
 cargo install xls
 
 # from source
-git clone https://github.com/zemse/xls-rs && cd xls-rs
+git clone https://github.com/zemse/xls && cd xls
 cargo install --path .
 ```
 
