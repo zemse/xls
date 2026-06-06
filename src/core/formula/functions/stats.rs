@@ -314,6 +314,7 @@ fn collect_a(ctx: &mut dyn Context, args: &[Value]) -> Result<Vec<f64>, CellErro
             Value::Text(_) => out.push(0.0),
             Value::Empty => {}
             Value::Error(e) => return Err(*e),
+            Value::Lambda(_) => {}
         }
     }
     Ok(out)
@@ -451,6 +452,7 @@ fn count(ctx: &mut dyn Context, args: &[Value]) -> Value {
             }
             Value::Empty => {}
             Value::Error(_) => {}
+            Value::Lambda(_) => {}
         }
     }
     Value::Number(cnt as f64)

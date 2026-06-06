@@ -57,6 +57,7 @@ fn get_serial(ctx: &mut dyn Context, v: &Value) -> Result<f64, CellError> {
             None => Err(CellError::Value),
         },
         Value::Ref(_) => Err(CellError::Value),
+        Value::Lambda(_) => Err(CellError::Value),
     }
 }
 

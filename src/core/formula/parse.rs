@@ -558,11 +558,16 @@ impl Parser {
         if let Some(addr) = CellAddress::parse_a1(&word) {
             return self.finish_ref(SheetSpec::Current, RefAtom::Cell(addr));
         }
-        // Column-only / row-only start of a full range?
-        if let Some(atom) = parse_col_or_row(&word) {
+        // Column-only / row-only token: only a reference when it begins a range
+        // (`A:A`, `2:2`). A bare column letter on its own (`x`, `a`) is a name —
+        // crucial so LAMBDA/LET parameters that look like column letters bind
+        // correctly rather than parsing as whole-column references.
+        if matches!(self.peek(), Some(Tok::Colon))
+            && let Some(atom) = parse_col_or_row(&word)
+        {
             return self.finish_ref(SheetSpec::Current, atom);
         }
-        // Otherwise a defined name.
+        // Otherwise a defined name (or a LET/lambda-bound variable).
         Ok(Expr::Name(word))
     }
 

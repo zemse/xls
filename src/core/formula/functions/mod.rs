@@ -192,6 +192,7 @@ pub fn collect_numbers(
                 Some(n) => out.push(n),
                 None => return Err(CellError::Value),
             },
+            Value::Lambda(_) => return Err(CellError::Value),
         }
     }
     Ok(out)

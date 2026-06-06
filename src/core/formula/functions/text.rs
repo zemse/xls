@@ -1266,7 +1266,7 @@ fn value_to_text_str(v: &Value, strict: bool) -> String {
             .first()
             .map(|first| value_to_text_str(first, strict))
             .unwrap_or_default(),
-        Value::Ref(_) => String::new(),
+        Value::Ref(_) | Value::Lambda(_) => String::new(),
     }
 }
 

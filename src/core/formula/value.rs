@@ -1,6 +1,9 @@
 //! The evaluator's internal value type. Richer than [`crate::core::value::CellValue`]
 //! because it also models arrays and live range references.
 
+use std::rc::Rc;
+
+use super::ast::Expr;
 use crate::core::error::CellError;
 use crate::core::value::CellValue;
 
@@ -18,6 +21,16 @@ pub enum Value {
     /// that need reference semantics (ROW, COLUMN, OFFSET, INDEX, …) consume this
     /// before it is coerced to a scalar/array.
     Ref(RefRange),
+    /// A first-class function value (from `LAMBDA`), callable by LET-bound name
+    /// or by the higher-order functions (MAP, REDUCE, BYROW, …).
+    Lambda(Rc<Lambda>),
+}
+
+/// A `LAMBDA(param1, …, body)` closure: parameter names and the body expression.
+#[derive(Debug, PartialEq)]
+pub struct Lambda {
+    pub params: Vec<String>,
+    pub body: Expr,
 }
 
 /// A concrete, resolved range reference (sheet index already looked up).
@@ -124,6 +137,8 @@ impl Value {
                 .map(|v| v.to_cell_value())
                 .unwrap_or(CellValue::Empty),
             Value::Ref(_) => CellValue::Error(CellError::Value),
+            // A bare lambda can't live in a cell.
+            Value::Lambda(_) => CellValue::Error(CellError::Calc),
         }
     }
 

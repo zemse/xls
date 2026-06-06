@@ -96,15 +96,15 @@ _★ priority order — **`SORT` first** (most-requested), then the filter/shape
 - [x] **`MODE.MULT`** — all modes as a spilled array (Statistical category).
 
 ## Phase 3 — `[LAMBDA]` (closures + iteration)
-- [ ] **First-class function values** — a `LAMBDA` value flowing through
+- [x] **First-class function values** — a `LAMBDA` value flowing through
   `formula::value::Value` (params + captured body), `LAMBDA(params, body)` to
   construct, and calling a lambda value as a function. Also `ISOMITTED` for
   omitted lambda args.
-- [ ] **`LET`** — bind names to sub-expressions within one formula (name
+- [x] **`LET`** — bind names to sub-expressions within one formula (name
   resolution in the evaluator/`context`).
-- [ ] **`MAP` / `REDUCE` / `SCAN`** — apply a lambda across array element(s).
-- [ ] **`BYROW` / `BYCOL`** — apply a lambda per row / per column.
-- [ ] **`MAKEARRAY`** — build an `r×c` array from `LAMBDA(r, c)`.
+- [x] **`MAP` / `REDUCE` / `SCAN`** — apply a lambda across array element(s).
+- [x] **`BYROW` / `BYCOL`** — apply a lambda per row / per column.
+- [x] **`MAKEARRAY`** — build an `r×c` array from `LAMBDA(r, c)`.
 
 # later
 - [ ] Test on macOS Terminal, iTerm2, WezTerm — verify mouse, colors, Unicode _(requires interactive human verification on real terminals — logic + render math are unit-tested)_

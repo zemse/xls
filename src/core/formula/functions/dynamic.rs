@@ -248,7 +248,7 @@ fn value_key(v: &Value) -> String {
         Value::Bool(b) => format!("b:{b}"),
         Value::Empty => "e:".to_string(),
         Value::Error(e) => format!("x:{}", e.as_str()),
-        Value::Array(_) | Value::Ref(_) => "?".to_string(),
+        Value::Array(_) | Value::Ref(_) | Value::Lambda(_) => "?".to_string(),
     }
 }
 

@@ -55,14 +55,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<file>.bak`), and `--output <PATH>` (write a copy) on every mutating command.
 - Write commands accept `-` (CSV on stdin) when paired with `--output`.
 
-#### Formula functions
+#### Dynamic arrays & LAMBDA (formula engine)
+- **Array-aware operators**: binary/unary ops over an array or multi-cell range
+  broadcast element-wise (`A1:A10>5` → a boolean array; `range*2` → an array).
+- **Spill engine**: a formula returning an array (or a bare multi-cell range)
+  spills into neighboring cells; `#SPILL!` on obstruction. Derived state, rebuilt
+  on recalc; the CLI recalculates on open so spills appear across invocations.
+- **`[DA]` functions**: `SORT`, `SORTBY`, `UNIQUE`, `FILTER`, `SEQUENCE`,
+  `RANDARRAY`, `VSTACK`, `HSTACK`, `TOROW`, `TOCOL`, `WRAPROWS`, `WRAPCOLS`,
+  `TAKE`, `DROP`, `EXPAND`, `CHOOSEROWS`, `CHOOSECOLS`, `TRIMRANGE`, `TEXTSPLIT`,
+  `MODE.MULT`.
+- **`[LAMBDA]` functions**: first-class `LAMBDA` values, `LET`, `MAP`, `REDUCE`,
+  `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`, `ISOMITTED`. With these, **every Excel
+  worksheet function in FUNCTIONS.md is implemented.**
+- Bare single-cell-reference formulas (`=A1`) now deref to the cell value.
+
+#### Other formula functions
 - `PERCENTOF`, and the legacy compatibility aliases (`MODE`, `COVAR`,
   `NORMDIST`/`NORMINV`/`NORMSDIST`/`NORMSINV`, `LOGNORMDIST`/`LOGINV`,
   `BETADIST`/`BETAINV`, `GAMMADIST`/`GAMMAINV`, `BINOMDIST`, `NEGBINOMDIST`,
   `HYPGEOMDIST`, `POISSON`, `EXPONDIST`, `WEIBULL`, `CHIDIST`/`CHIINV`,
-  `FDIST`/`FINV`, `TDIST`/`TINV`, `ZTEST`, `CONFIDENCE`, `CRITBINOM`). All
-  worksheet functions are implemented except the deferred dynamic-array (`[DA]`)
-  and `LAMBDA` (`[LAMBDA]`) families.
+  `FDIST`/`FINV`, `TDIST`/`TINV`, `ZTEST`, `CONFIDENCE`, `CRITBINOM`).
 
 ## [0.1.0] — 2026-06-06
 

@@ -117,6 +117,7 @@ fn type_fn(_ctx: &mut dyn Context, args: &[Value]) -> Value {
         Value::Error(_) => 16,
         Value::Empty => 1,  // empty treated as 0 (number)
         Value::Ref(_) => 8, // PARITY: ref → treat as 8 (formula result)
+        Value::Lambda(_) => 128,
     };
     Value::Number(code as f64)
 }

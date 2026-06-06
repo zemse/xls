@@ -235,6 +235,48 @@ mod integration_tests {
     }
 
     #[test]
+    fn let_bindings() {
+        assert_eq!(eval_str("=LET(x,5,x+1)"), Value::Number(6.0));
+        // Later bindings can reference earlier ones.
+        assert_eq!(eval_str("=LET(x,2,y,x*3,x+y)"), Value::Number(8.0));
+    }
+
+    #[test]
+    fn lambda_and_higher_order() {
+        // LAMBDA bound by LET, then called by name.
+        assert_eq!(
+            eval_str("=LET(inc,LAMBDA(n,n+1),inc(9))"),
+            Value::Number(10.0)
+        );
+        // MAP element-wise.
+        assert_eq!(nums("=MAP({1,2,3},LAMBDA(x,x*x))"), vec![1.0, 4.0, 9.0]);
+        // REDUCE folds to a scalar.
+        assert_eq!(
+            eval_str("=REDUCE(0,{1,2,3,4},LAMBDA(a,b,a+b))"),
+            Value::Number(10.0)
+        );
+        // SCAN is the running fold.
+        assert_eq!(
+            nums("=SCAN(0,{1,2,3},LAMBDA(a,b,a+b))"),
+            vec![1.0, 3.0, 6.0]
+        );
+        // BYROW reduces each row.
+        assert_eq!(nums("=BYROW({1,2;3,4},LAMBDA(r,SUM(r)))"), vec![3.0, 7.0]);
+        // MAKEARRAY builds from (row, col).
+        assert_eq!(
+            nums("=MAKEARRAY(2,2,LAMBDA(r,c,r*c))"),
+            vec![1.0, 2.0, 2.0, 4.0]
+        );
+    }
+
+    #[test]
+    fn isomitted_default_args() {
+        let f = "LAMBDA(a,b,IF(ISOMITTED(b),a,a+b))";
+        assert_eq!(eval_str(&format!("=LET(f,{f},f(5))")), Value::Number(5.0));
+        assert_eq!(eval_str(&format!("=LET(f,{f},f(5,2))")), Value::Number(7.0));
+    }
+
+    #[test]
     fn percentof_basic() {
         approx("=PERCENTOF(25,100)", 0.25);
         // subset / total of literal sums

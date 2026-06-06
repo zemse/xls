@@ -25,8 +25,8 @@ Each function is implemented **one at a time**. A function is only checked off `
 - `[T1]` MVP core — first 30, ship in v0.1
 - `[T2]` Essential — common business/text/lookup/date/math
 - `[T3]` Extended — full standard coverage
-- `[DA]` Dynamic-array / spill — **deferred to post-v1** (PLAN Decision #5). CSE array form may still work.
-- `[LAMBDA]` LAMBDA & helpers — deferred to post-v1 (needs closure/iteration machinery)
+- `[DA]` Dynamic-array / spill — **implemented** (array-aware operators + a spill engine; `core/formula/functions/dynamic.rs`).
+- `[LAMBDA]` LAMBDA & helpers — **implemented** (first-class `LAMBDA` values, `LET`, and the iteration helpers in `core/formula/eval.rs`).
 - `[COMPAT]` Legacy compatibility name — implement as a thin alias to its modern `X.Y` replacement
 - `[EXT]` Needs external data/service, pivot cache, or macro/XLL infra — **deferred / stub to `#N/A` or error**, document as unsupported
 
@@ -47,14 +47,14 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `IFS` — multiple condition branches [T2]
 - [x] `SWITCH` — match value against cases [T2]
 - [x] `XOR` — exclusive or [T3]
-- [ ] `LAMBDA` — define reusable function [LAMBDA]
-- [ ] `LET` — bind names in a formula [LAMBDA]
-- [ ] `MAP` — map array via lambda [LAMBDA]
-- [ ] `REDUCE` — fold array via lambda [LAMBDA]
-- [ ] `SCAN` — running fold via lambda [LAMBDA]
-- [ ] `BYROW` — apply lambda per row [LAMBDA]
-- [ ] `BYCOL` — apply lambda per column [LAMBDA]
-- [ ] `MAKEARRAY` — build array via lambda [LAMBDA]
+- [x] `LAMBDA` — define reusable function [LAMBDA]
+- [x] `LET` — bind names in a formula [LAMBDA]
+- [x] `MAP` — map array via lambda [LAMBDA]
+- [x] `REDUCE` — fold array via lambda [LAMBDA]
+- [x] `SCAN` — running fold via lambda [LAMBDA]
+- [x] `BYROW` — apply lambda per row [LAMBDA]
+- [x] `BYCOL` — apply lambda per column [LAMBDA]
+- [x] `MAKEARRAY` — build array via lambda [LAMBDA]
 
 ## Math & Trigonometry (~80)
 
@@ -449,7 +449,7 @@ Count target per tier: T1 = 30 · T2 ≈ 90 · T3 = remainder of standard functi
 - [x] `ISFORMULA` — cell has formula [T3]
 - [x] `ISEVEN` — is even [T3]
 - [x] `ISODD` — is odd [T3]
-- [ ] `ISOMITTED` — lambda arg omitted [LAMBDA]
+- [x] `ISOMITTED` — lambda arg omitted [LAMBDA]
 - [x] `N` — coerce to number [T3]
 - [x] `NA` — return #N/A [T2]
 - [x] `TYPE` — type code of value [T3]

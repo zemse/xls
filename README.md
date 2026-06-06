@@ -2,7 +2,8 @@
 
 **A spreadsheet for your terminal.** `xls` reads and writes Excel `.xls`
 (BIFF8), `.xlsx` (OOXML) and `.csv` files, evaluates Excel formulas with a
-built-in engine covering 450+ worksheet functions, and ships both a scriptable
+built-in engine covering all 522 worksheet functions (incl. dynamic-array spill
+and `LAMBDA`), and ships both a scriptable
 CLI and an interactive, mouse-aware TUI — all in a single Rust crate with no
 external runtime.
 
@@ -19,7 +20,7 @@ external runtime.
 ```
 
 > Status: pre-release (`0.1`). The core (data model, formula engine, file I/O)
-> is well-tested; dynamic arrays and `LAMBDA` are intentionally post-v1.
+> is well-tested, including dynamic-array spill and `LAMBDA`.
 
 ## Why
 
@@ -177,25 +178,30 @@ xls::core::save_path(&wb, std::path::Path::new("out.xlsx")).unwrap();
 
 All of Excel's standard worksheet functions are implemented one-by-one, grouped
 by Microsoft category, each with known-answer tests — see
-[FUNCTIONS.md](FUNCTIONS.md) for the full checklist (465 / 522 functions).
+[FUNCTIONS.md](FUNCTIONS.md) for the full checklist (**all 522 implemented**).
 
 | Category | Examples |
 |----------|----------|
 | Logical | `IF` `IFS` `SWITCH` `AND` `OR` `XOR` `IFERROR` |
 | Math & Trig | `SUM` `SUMIFS` `SUMPRODUCT` `ROUND` `MOD` trig, `MDETERM` `MMULT` `SUBTOTAL` `AGGREGATE` |
 | Statistical | `AVERAGEIFS` `MEDIAN` `STDEV.S` `PERCENTILE.INC` `RANK.EQ` `NORM.DIST` `CHISQ.TEST` `FREQUENCY` |
-| Text | `LEFT` `MID` `SUBSTITUTE` `TEXT` `TEXTJOIN` `TEXTBEFORE` `REGEXEXTRACT` |
+| Text | `LEFT` `MID` `SUBSTITUTE` `TEXT` `TEXTJOIN` `TEXTBEFORE` `REGEXEXTRACT` `TEXTSPLIT` |
 | Lookup & Reference | `VLOOKUP` `XLOOKUP` `INDEX` `MATCH` `OFFSET` `INDIRECT` `XMATCH` |
+| Dynamic arrays | `SORT` `SORTBY` `UNIQUE` `FILTER` `SEQUENCE` `VSTACK`/`HSTACK` `TAKE`/`DROP` (with cell **spill**) |
+| LAMBDA | `LAMBDA` `LET` `MAP` `REDUCE` `SCAN` `BYROW`/`BYCOL` `MAKEARRAY` |
 | Date & Time | `DATE` `EDATE` `EOMONTH` `NETWORKDAYS` `YEARFRAC` `WEEKNUM` |
 | Financial | `PMT` `NPV` `IRR` `XIRR` `PRICE` `YIELD` `DURATION` `MIRR` |
 | Engineering | base conversions, `BITAND`, `CONVERT`, `ERF`, complex `IM*` |
 | Information | `ISNUMBER` `ISERROR` `N` `TYPE` `CELL` `SHEET` |
 | Database | `DSUM` `DAVERAGE` `DGET` `DCOUNT` … |
 
-**Deferred to post-v1:** dynamic-array functions (`FILTER`, `SORT`, `UNIQUE`,
-`SEQUENCE`, spill behavior) and the `LAMBDA` family. **Stubbed** (documented
-`#N/A`): functions needing external data, a host app, or a cube/OLAP connection
-(`WEBSERVICE`, `STOCKHISTORY`, `CUBE*`, `RTD`, …).
+Dynamic-array results **spill** into neighboring cells (with `#SPILL!` on
+obstruction), and `LAMBDA` values are first-class (callable via `LET` and the
+higher-order helpers). Operators broadcast element-wise over ranges/arrays
+(`A1:A10>5`); scalar *functions* don't auto-map over an array argument — use
+`MAP` for that (e.g. `MAP(SEQUENCE(10), LAMBDA(x, MOD(x,2)))`). **Stubbed** (documented `#N/A`): functions needing
+external data, a host app, or a cube/OLAP connection (`WEBSERVICE`,
+`STOCKHISTORY`, `CUBE*`, `RTD`, …).
 
 ## Format support
 

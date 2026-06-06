@@ -19,7 +19,7 @@ pub fn to_number(v: &Value) -> Result<f64, CellError> {
             Some(first) => to_number(first),
             None => Err(CellError::Value),
         },
-        Value::Ref(_) => Err(CellError::Value),
+        Value::Ref(_) | Value::Lambda(_) => Err(CellError::Value),
     }
 }
 
@@ -59,7 +59,7 @@ pub fn to_text(v: &Value) -> Result<String, CellError> {
             Some(first) => to_text(first),
             None => Ok(String::new()),
         },
-        Value::Ref(_) => Err(CellError::Value),
+        Value::Ref(_) | Value::Lambda(_) => Err(CellError::Value),
     }
 }
 
@@ -86,7 +86,7 @@ pub fn to_bool(v: &Value) -> Result<bool, CellError> {
             Some(first) => to_bool(first),
             None => Err(CellError::Value),
         },
-        Value::Ref(_) => Err(CellError::Value),
+        Value::Ref(_) | Value::Lambda(_) => Err(CellError::Value),
     }
 }
 

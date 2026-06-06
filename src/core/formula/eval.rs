@@ -2,13 +2,19 @@
 //! workbook snapshot, handling operators, reference resolution, defined names,
 //! and the lazy "special form" functions (IF, IFERROR, CHOOSE, …).
 
+use std::rc::Rc;
+
 use super::ast::{BinaryOp, Expr, Reference, SheetSpec, UnaryOp};
 use super::coerce;
 use super::context::{CellRef, Context};
 use super::functions::Registry;
-use super::value::{Array, RefRange, Value};
+use super::value::{Array, Lambda, RefRange, Value};
 use crate::core::error::CellError;
 use crate::core::model::Workbook;
+
+/// One name binding in a scope: `(name, value, was_omitted)`. `was_omitted`
+/// marks a lambda parameter that the caller didn't supply (for `ISOMITTED`).
+type Binding = (String, Value, bool);
 
 /// A per-evaluation cursor over a workbook snapshot.
 pub struct Evaluator<'a> {
@@ -19,6 +25,8 @@ pub struct Evaluator<'a> {
     pub today: f64,
     /// Recursion guard against pathological/mutually recursive named formulas.
     depth: u32,
+    /// Lexical scopes for `LET` bindings and `LAMBDA` parameters (innermost last).
+    scopes: Vec<Vec<Binding>>,
 }
 
 const MAX_DEPTH: u32 = 256;
@@ -60,7 +68,18 @@ impl<'a> Evaluator<'a> {
             now,
             today,
             depth: 0,
+            scopes: Vec::new(),
         }
+    }
+
+    /// Look up a lexically-scoped binding (LET / lambda param), innermost first.
+    fn lookup_binding(&self, name: &str) -> Option<&Binding> {
+        self.scopes.iter().rev().find_map(|frame| {
+            frame
+                .iter()
+                .rev()
+                .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Evaluate an expression to a value.
@@ -108,6 +127,10 @@ impl<'a> Evaluator<'a> {
     }
 
     fn eval_name(&mut self, name: &str) -> Value {
+        // A LET/lambda binding shadows workbook defined names.
+        if let Some((_, v, _)) = self.lookup_binding(name) {
+            return v.clone();
+        }
         // Look for a sheet-local name first, then workbook scope.
         let def = self
             .wb
@@ -279,7 +302,23 @@ impl<'a> Evaluator<'a> {
             "SWITCH" => return self.sf_switch(args),
             "AND" => return self.sf_and_or(args, true),
             "OR" => return self.sf_and_or(args, false),
+            "LAMBDA" => return self.sf_lambda(args),
+            "LET" => return self.sf_let(args),
+            "MAP" => return self.sf_map(args),
+            "REDUCE" => return self.sf_reduce(args),
+            "SCAN" => return self.sf_scan(args),
+            "BYROW" => return self.sf_byrow(args, true),
+            "BYCOL" => return self.sf_byrow(args, false),
+            "MAKEARRAY" => return self.sf_makearray(args),
+            "ISOMITTED" => return self.sf_isomitted(args),
             _ => {}
+        }
+
+        // A LET/lambda-bound name used as a function call: `f(x)`.
+        if let Some((_, Value::Lambda(l), _)) = self.lookup_binding(&upper) {
+            let lambda = l.clone();
+            let argv: Vec<Value> = args.iter().map(|a| self.eval(a)).collect();
+            return self.call_lambda(&lambda, argv);
         }
 
         let Some(entry) = self.registry.get(&upper) else {
@@ -431,6 +470,241 @@ impl<'a> Evaluator<'a> {
             return Value::Error(CellError::Value);
         }
         Value::Bool(is_and)
+    }
+
+    // --- LAMBDA & higher-order functions -----------------------------------
+
+    /// `LAMBDA(param1, …, paramN, body)` → a callable function value.
+    fn sf_lambda(&mut self, args: &[Expr]) -> Value {
+        if args.is_empty() {
+            return Value::Error(CellError::Value);
+        }
+        let (param_exprs, body) = args.split_at(args.len() - 1);
+        let mut params = Vec::with_capacity(param_exprs.len());
+        for p in param_exprs {
+            match p {
+                Expr::Name(n) => params.push(n.clone()),
+                _ => return Value::Error(CellError::Value),
+            }
+        }
+        Value::Lambda(Rc::new(Lambda {
+            params,
+            body: body[0].clone(),
+        }))
+    }
+
+    /// Call a lambda with positional args (missing trailing args are "omitted").
+    fn call_lambda(&mut self, lambda: &Lambda, mut args: Vec<Value>) -> Value {
+        if args.len() > lambda.params.len() {
+            return Value::Error(CellError::Value);
+        }
+        if self.depth > MAX_DEPTH {
+            return Value::Error(CellError::Num);
+        }
+        let mut frame: Vec<Binding> = Vec::with_capacity(lambda.params.len());
+        for (i, p) in lambda.params.iter().enumerate() {
+            match args.get_mut(i) {
+                Some(v) => frame.push((p.clone(), std::mem::replace(v, Value::Empty), false)),
+                None => frame.push((p.clone(), Value::Empty, true)),
+            }
+        }
+        self.scopes.push(frame);
+        self.depth += 1;
+        let r = self.eval(&lambda.body);
+        self.depth -= 1;
+        self.scopes.pop();
+        r
+    }
+
+    /// `LET(name1, value1, …, calculation)` — bind names then evaluate the body.
+    fn sf_let(&mut self, args: &[Expr]) -> Value {
+        if args.len() < 3 || args.len().is_multiple_of(2) {
+            return Value::Error(CellError::Value);
+        }
+        self.scopes.push(Vec::new());
+        let pairs = args.len() - 1;
+        let mut i = 0;
+        let mut err: Option<CellError> = None;
+        while i < pairs {
+            let name = match &args[i] {
+                Expr::Name(n) => n.clone(),
+                _ => {
+                    err = Some(CellError::Value);
+                    break;
+                }
+            };
+            let val = self.eval(&args[i + 1]);
+            self.scopes.last_mut().unwrap().push((name, val, false));
+            i += 2;
+        }
+        let result = match err {
+            Some(e) => Value::Error(e),
+            None => self.eval(&args[args.len() - 1]),
+        };
+        self.scopes.pop();
+        result
+    }
+
+    /// Evaluate an argument expected to be a lambda value.
+    fn eval_lambda_arg(&mut self, e: &Expr) -> Result<Rc<Lambda>, Value> {
+        match self.eval(e) {
+            Value::Lambda(l) => Ok(l),
+            Value::Error(err) => Err(Value::Error(err)),
+            _ => Err(Value::Error(CellError::Value)),
+        }
+    }
+
+    /// `MAP(array1, …, lambda)` — apply the lambda element-wise across arrays.
+    fn sf_map(&mut self, args: &[Expr]) -> Value {
+        if args.len() < 2 {
+            return Value::Error(CellError::Value);
+        }
+        let lambda = match self.eval_lambda_arg(&args[args.len() - 1]) {
+            Ok(l) => l,
+            Err(e) => return e,
+        };
+        let arrays: Vec<Array> = args[..args.len() - 1]
+            .iter()
+            .map(|a| {
+                let v = self.eval(a);
+                self.materialize_bcast(v)
+            })
+            .collect();
+        let (rows, cols) = (arrays[0].rows, arrays[0].cols);
+        if arrays.iter().any(|a| a.rows != rows || a.cols != cols) {
+            return Value::Error(CellError::Value);
+        }
+        let mut data = Vec::with_capacity(rows * cols);
+        for idx in 0..rows * cols {
+            let call_args: Vec<Value> = arrays.iter().map(|a| a.data[idx].clone()).collect();
+            let v = self.call_lambda(&lambda, call_args);
+            data.push(self.deref_scalar(v));
+        }
+        Value::Array(Array::new(rows, cols, data))
+    }
+
+    /// `REDUCE(initial, array, lambda(acc, value))` — fold to a single value.
+    fn sf_reduce(&mut self, args: &[Expr]) -> Value {
+        if args.len() != 3 {
+            return Value::Error(CellError::Value);
+        }
+        let init = self.eval(&args[0]);
+        let mut acc = self.deref_scalar(init);
+        let av = self.eval(&args[1]);
+        let arr = self.materialize_bcast(av);
+        let lambda = match self.eval_lambda_arg(&args[2]) {
+            Ok(l) => l,
+            Err(e) => return e,
+        };
+        for v in arr.data {
+            let r = self.call_lambda(&lambda, vec![acc, v]);
+            acc = self.deref_scalar(r);
+        }
+        acc
+    }
+
+    /// `SCAN(initial, array, lambda(acc, value))` — running fold, same shape.
+    fn sf_scan(&mut self, args: &[Expr]) -> Value {
+        if args.len() != 3 {
+            return Value::Error(CellError::Value);
+        }
+        let init = self.eval(&args[0]);
+        let mut acc = self.deref_scalar(init);
+        let av = self.eval(&args[1]);
+        let arr = self.materialize_bcast(av);
+        let lambda = match self.eval_lambda_arg(&args[2]) {
+            Ok(l) => l,
+            Err(e) => return e,
+        };
+        let mut data = Vec::with_capacity(arr.data.len());
+        for v in &arr.data {
+            let r = self.call_lambda(&lambda, vec![acc.clone(), v.clone()]);
+            acc = self.deref_scalar(r);
+            data.push(acc.clone());
+        }
+        Value::Array(Array::new(arr.rows, arr.cols, data))
+    }
+
+    /// `BYROW(array, lambda(row))` (or BYCOL) — apply per row/column.
+    fn sf_byrow(&mut self, args: &[Expr], by_row: bool) -> Value {
+        if args.len() != 2 {
+            return Value::Error(CellError::Value);
+        }
+        let av = self.eval(&args[0]);
+        let arr = self.materialize_bcast(av);
+        let lambda = match self.eval_lambda_arg(&args[1]) {
+            Ok(l) => l,
+            Err(e) => return e,
+        };
+        if by_row {
+            let mut data = Vec::with_capacity(arr.rows);
+            for r in 0..arr.rows {
+                let row: Vec<Value> = (0..arr.cols)
+                    .map(|c| arr.data[r * arr.cols + c].clone())
+                    .collect();
+                let v = self.call_lambda(&lambda, vec![Value::Array(Array::new(1, arr.cols, row))]);
+                data.push(self.deref_scalar(v));
+            }
+            Value::Array(Array::new(arr.rows, 1, data))
+        } else {
+            let mut data = Vec::with_capacity(arr.cols);
+            for c in 0..arr.cols {
+                let col: Vec<Value> = (0..arr.rows)
+                    .map(|r| arr.data[r * arr.cols + c].clone())
+                    .collect();
+                let v = self.call_lambda(&lambda, vec![Value::Array(Array::new(arr.rows, 1, col))]);
+                data.push(self.deref_scalar(v));
+            }
+            Value::Array(Array::new(1, arr.cols, data))
+        }
+    }
+
+    /// `MAKEARRAY(rows, cols, lambda(r, c))` — build an array from a lambda.
+    fn sf_makearray(&mut self, args: &[Expr]) -> Value {
+        if args.len() != 3 {
+            return Value::Error(CellError::Value);
+        }
+        let rv = self.eval(&args[0]);
+        let cv = self.eval(&args[1]);
+        let rows = match coerce::to_number(&self.deref_scalar(rv)) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        };
+        let cols = match coerce::to_number(&self.deref_scalar(cv)) {
+            Ok(n) => n.trunc() as i64,
+            Err(e) => return Value::Error(e),
+        };
+        if rows < 1 || cols < 1 {
+            return Value::Error(CellError::Value);
+        }
+        let lambda = match self.eval_lambda_arg(&args[2]) {
+            Ok(l) => l,
+            Err(e) => return e,
+        };
+        let mut data = Vec::with_capacity((rows * cols) as usize);
+        for r in 1..=rows {
+            for c in 1..=cols {
+                let v = self.call_lambda(
+                    &lambda,
+                    vec![Value::Number(r as f64), Value::Number(c as f64)],
+                );
+                data.push(self.deref_scalar(v));
+            }
+        }
+        Value::Array(Array::new(rows as usize, cols as usize, data))
+    }
+
+    /// `ISOMITTED(param)` — TRUE when a lambda parameter was not supplied.
+    fn sf_isomitted(&mut self, args: &[Expr]) -> Value {
+        if args.len() != 1 {
+            return Value::Error(CellError::Value);
+        }
+        if let Expr::Name(n) = &args[0]
+            && let Some((_, _, omitted)) = self.lookup_binding(n)
+        {
+            return Value::Bool(*omitted);
+        }
+        Value::Bool(false)
     }
 
     /// Reduce a value to a scalar for arithmetic/logical context: a single-cell
