@@ -8,6 +8,7 @@ use unicode_width::UnicodeWidthStr;
 use super::app::{App, Dialog, Mode};
 use super::editor::Editor;
 use super::layout;
+use super::theme;
 use crate::core::Cell;
 use crate::core::addr::col_index_to_letters;
 use crate::core::styles::HAlign;
@@ -41,10 +42,7 @@ fn draw_formula_bar(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
 
     let name_box = Paragraph::new(Line::from(vec![Span::styled(
         format!(" {label} "),
-        Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
-            .add_modifier(Modifier::BOLD),
+        theme::name_box(),
     )]));
     f.render_widget(name_box, cols[0]);
 
@@ -54,7 +52,7 @@ fn draw_formula_bar(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
     } else {
         let content = app.formula_bar_text();
         f.render_widget(
-            Paragraph::new(Span::raw(content)).style(Style::default().fg(Color::White)),
+            Paragraph::new(Span::raw(content)).style(theme::formula_bar()),
             cols[1],
         );
     }
@@ -133,8 +131,12 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
 
     let buf = f.buffer_mut();
 
+    // Paint the canvas so the grid reads as one cohesive surface regardless of
+    // the user's terminal background.
+    fill_rect(buf, area, ' ', theme::cell());
+
     // Corner + column headers.
-    let header_style = Style::default().fg(Color::Black).bg(Color::Gray);
+    let header_style = theme::header();
     fill_rect(
         buf,
         Rect::new(area.x, area.y, layout::ROW_HEADER_WIDTH, 1),
@@ -144,7 +146,7 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
     for &(col, cx, cw) in &col_layout {
         let label = col_index_to_letters(col);
         let style = if col == app.cursor_col {
-            header_style.add_modifier(Modifier::BOLD).bg(Color::Cyan)
+            theme::header_active()
         } else {
             header_style
         };
@@ -157,7 +159,7 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
     for &(row, ry) in &row_layout {
         let label = format!("{}", row + 1);
         let style = if row == app.cursor_row {
-            header_style.add_modifier(Modifier::BOLD).bg(Color::Cyan)
+            theme::header_active()
         } else {
             header_style
         };
@@ -183,12 +185,9 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
 
             let mut style = cell_style(app, si, row, col);
             if is_cursor {
-                style = style
-                    .bg(Color::Blue)
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD);
+                style = style.patch(theme::cursor_cell());
             } else if in_sel {
-                style = style.bg(Color::Rgb(40, 60, 90));
+                style = style.bg(theme::selection_bg());
             }
 
             let rect = Rect::new(cx, ry, cw, 1);
@@ -220,7 +219,7 @@ fn draw_grid(f: &mut Frame, app: &mut App, area: Rect) {
         let sep_x = fx + fw;
         if sep_x < x_end {
             for &(_, ry) in &row_layout {
-                buf[(sep_x, ry)].set_fg(Color::DarkGray);
+                buf[(sep_x, ry)].set_fg(theme::frozen_separator());
             }
         }
     }
@@ -254,7 +253,7 @@ fn explicit_halign(app: &App, si: usize, row: u32, col: u32) -> Option<bool> {
 }
 
 fn cell_style(app: &App, si: usize, row: u32, col: u32) -> Style {
-    let mut style = Style::default();
+    let mut style = theme::cell();
     let sheet = &app.wb.sheets[si];
     if let Some(idx) = sheet.style_at(row, col)
         && let Some(cs) = app.wb.styles.get(idx)
@@ -278,7 +277,7 @@ fn cell_style(app: &App, si: usize, row: u32, col: u32) -> Style {
                 ..
             })
     ) {
-        style = style.fg(Color::Red);
+        style = style.fg(theme::error_fg());
     }
     style
 }
@@ -296,7 +295,7 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
     let active = app.active_sheet_idx();
     let mut x = area.x;
     let buf = f.buffer_mut();
-    fill_rect(buf, area, ' ', Style::default().bg(Color::Rgb(30, 30, 30)));
+    fill_rect(buf, area, ' ', theme::tab_bar());
     for (i, sheet) in app.wb.sheets.iter().enumerate() {
         let label = format!(" {} ", sheet.name);
         let w = (label.width() as u16).min(area.width.saturating_sub(x - area.x));
@@ -304,12 +303,9 @@ fn draw_tabs(f: &mut Frame, app: &mut App, area: Rect) {
             break;
         }
         let style = if i == active {
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
+            theme::tab_active()
         } else {
-            Style::default().fg(Color::White).bg(Color::Rgb(60, 60, 60))
+            theme::tab_inactive()
         };
         buf.set_stringn(x, area.y, &label, w as usize, style);
         app.tab_rects.push((i, x, area.y, w));
@@ -339,14 +335,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let left = Line::from(vec![
         Span::styled(
             format!(" {mode} "),
-            Style::default()
-                .fg(Color::Black)
-                .bg(match app.mode {
-                    Mode::Normal => Color::Green,
-                    Mode::Edit => Color::Yellow,
-                    Mode::Dialog => Color::Magenta,
-                })
-                .add_modifier(Modifier::BOLD),
+            theme::mode_badge(match app.mode {
+                Mode::Normal => theme::mode_normal(),
+                Mode::Edit => theme::mode_edit(),
+                Mode::Dialog => theme::mode_command(),
+            }),
         ),
         Span::raw(format!(
             " {}{}{} · {} · {} ",
@@ -357,10 +350,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             app.status
         )),
     ]);
-    f.render_widget(
-        Paragraph::new(left).style(Style::default().bg(Color::Rgb(20, 20, 20))),
-        area,
-    );
+    f.render_widget(Paragraph::new(left).style(theme::status_bar()), area);
 }
 
 fn cell_kind(app: &App, si: usize, row: u32, col: u32) -> &'static str {
@@ -394,13 +384,14 @@ fn draw_dialog(f: &mut Frame, app: &App, editor: &Editor, area: Rect) {
     f.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan))
+        .border_style(theme::dialog_border())
+        .style(theme::dialog())
         .title(title);
     let inner = block.inner(rect);
     f.render_widget(block, rect);
     if dialog == Dialog::ConfirmQuit {
         f.render_widget(
-            Paragraph::new("y = quit without saving · n/Esc = cancel"),
+            Paragraph::new("y = quit without saving · n/Esc = cancel").style(theme::dialog()),
             inner,
         );
     } else {

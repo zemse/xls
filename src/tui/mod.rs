@@ -9,12 +9,14 @@
 //! * [`layout`]— pure grid geometry (widths, scroll maths, data edges).
 //! * [`parse`] — string → [`Cell`] input parsing.
 //! * [`editor`]— single-line text editor (formula bar / dialogs).
+//! * [`theme`] — central colour palette + semantic styles.
 //! * [`ui`]    — rendering.
 
 mod app;
 mod editor;
 mod layout;
 mod parse;
+mod theme;
 mod ui;
 
 use std::io;
