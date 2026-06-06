@@ -8,6 +8,7 @@ pub mod error;
 pub mod formula;
 pub mod model;
 pub mod numfmt;
+pub mod query;
 pub mod styles;
 pub mod value;
 pub mod xls;

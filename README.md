@@ -67,6 +67,8 @@ xls diff before.xlsx after.xlsx --key date  # keyed row diff (omit --key for cel
 xls pivot report.xlsx --rows category --values amount --agg sum   # group + aggregate
 xls filter report.xlsx 'amount>1000' --format csv                 # rows matching a predicate
 xls join a.xlsx b.xlsx --on id       # inner-join two sheets on a key
+xls query report.xlsx "SELECT category, SUM(amount) AS total FROM Sheet1 GROUP BY category ORDER BY total DESC"
+                                     # read-only SQL: sheets are tables (row 0 = header), WHERE/GROUP BY/JOIN/ORDER BY/LIMIT
 
 # Write / mutate (each edits in place and saves)
 xls new book.xlsx                    # create an empty workbook

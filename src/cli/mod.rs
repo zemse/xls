@@ -479,6 +479,18 @@ enum Command {
         sheet: Option<String>,
     },
 
+    /// Run a read-only SQL SELECT over the workbook's sheets (sheets are tables,
+    /// row 0 is the header). Supports WHERE / GROUP BY / aggregates / ORDER BY /
+    /// LIMIT and an equi-JOIN across sheets.
+    Query {
+        /// Path to the spreadsheet (or `-` to read CSV from stdin).
+        file: String,
+        /// SQL, e.g. `SELECT category, SUM(amount) FROM Sheet1 GROUP BY category`.
+        sql: String,
+        #[command(flatten)]
+        read: ReadArgs,
+    },
+
     /// Apply basic styling (bold/italic/colors) to a range and save.
     Style {
         /// Path to the spreadsheet.
@@ -976,6 +988,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let n = cmd_batch(&mut wb, &set, sheet.as_deref())?;
             save_with_opts(&wb, &file, password, &save)?;
             eprintln!("applied {n} edit(s)");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Query { file, sql, read }) => {
+            let wb = open_file_or_stdin(&file, password)?;
+            let out = cmd_query(&wb, &sql, &read.to_opts())?;
+            println!("{out}");
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Autofit { file, cols, sheet }) => {
@@ -1905,6 +1923,37 @@ pub fn cmd_join(
         core::CellAddress::new(out_row.saturating_sub(1), total_cols.saturating_sub(1)),
     );
     Ok(render::render_range(&tmp, ti, range, opts))
+}
+
+/// Run a SQL `SELECT` over the workbook and render the result grid. Column
+/// names become the header row (so `--format json` keys objects by them).
+pub fn cmd_query(wb: &Workbook, sql: &str, opts: &render::ReadOpts) -> anyhow::Result<String> {
+    let result = core::query::run_query(wb, sql)?;
+    let ncols = result.columns.len();
+    if ncols == 0 {
+        return Ok(String::new());
+    }
+
+    // Build a temp single-sheet workbook (header + result rows), then render
+    // it with the header treated as labels/keys.
+    let mut tmp = Workbook::empty();
+    let ti = tmp.add_sheet("query");
+    for (c, name) in result.columns.iter().enumerate() {
+        tmp.sheets[ti].set(0, c as u32, Cell::Text(name.clone()));
+    }
+    for (r, row) in result.rows.iter().enumerate() {
+        for (c, v) in row.iter().enumerate() {
+            tmp.sheets[ti].set(r as u32 + 1, c as u32, Cell::from_value(v.clone()));
+        }
+    }
+    let mut opts = *opts;
+    opts.header = true; // column names are meaningful — always label/key by them
+    let last_row = result.rows.len() as u32; // header is row 0, data starts at 1
+    let range = core::CellRange::new(
+        core::CellAddress::new(0, 0),
+        core::CellAddress::new(last_row, ncols as u32 - 1),
+    );
+    Ok(render::render_range(&tmp, ti, range, &opts))
 }
 
 /// Summarize a column. Row 0 is treated as a header (excluded from stats).
@@ -3036,6 +3085,22 @@ mod tests {
         assert_eq!(resolve_col(&wb, 0, "A:A").unwrap(), 0);
         // A spec that is neither a known header nor valid column letters errors.
         assert!(resolve_col(&wb, 0, "1!").is_err());
+    }
+
+    #[test]
+    fn query_group_by_renders() {
+        let wb = make_table_wb();
+        let opts = render::ReadOpts {
+            format: render::OutFormat::Csv,
+            ..Default::default()
+        };
+        let out = cmd_query(
+            &wb,
+            "SELECT category, SUM(amount) AS total FROM Sheet1 GROUP BY category ORDER BY total DESC",
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(out, "category,total\ncrypto,7500\nfuel,2000");
     }
 
     #[test]

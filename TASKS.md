@@ -52,7 +52,7 @@ _★ = would have directly helped a real bank-statement→Google-Sheets task (ap
 - [x] **stdin for writes** — write commands accept `-` (CSV on stdin) and save via `--output <PATH>` (in-place save to stdin is impossible, so `--output` is required and enforced with a clear error).
 
 # stretch (bigger scope)
-- [ ] **`query` (SQL over a sheet)** — `xls query <file> 'SELECT K, SUM(H) GROUP BY K'`; a superset of pivot/filter/sort but a real engine to build and maintain. _(Deferred: large standalone subsystem; the discrete `pivot`/`filter`/`sort`/`join` verbs cover the common cases today.)_
+- [x] **`query` (SQL over a sheet)** — `xls query <file> 'SELECT category, SUM(amount) AS total FROM Sheet1 GROUP BY category ORDER BY total DESC'`. A real (compact) SQL engine in `core/query.rs`: sheets are tables (row 0 = header; columns by name or letter), with `WHERE` (`= != <> < <= > >= LIKE`, `AND/OR/NOT`, parens), `GROUP BY` + `SUM/COUNT/AVG/MIN/MAX`, `ORDER BY` (name/alias/ordinal, ASC/DESC), `LIMIT`, and an equi-`JOIN` across sheets. Output goes through the shared `--format`/`--raw` renderer (JSON keyed by column names). Keywords aren't reserved at the token level, so columns named `desc`/`order` work.
 - [ ] **Streaming read for huge files** — avoid loading the whole workbook into memory. _(Deferred: requires reworking the readers around a streaming API — out of scope for this pass.)_
 - [ ] **Named-range / Excel-table support** — read + write Excel named ranges and table objects. _(Deferred: defined-name model exists but full table-object round-trip is a larger effort.)_
 
