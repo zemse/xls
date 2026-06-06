@@ -2,7 +2,7 @@
 
 Exhaustive checklist of **every** Microsoft Excel worksheet function (~480), grouped by
 Microsoft's own categories. This is the source of truth for formula coverage; the 3-tier
-prioritization in PLAN.md is just the *order* we tackle this list in.
+prioritization (`[T1]`/`[T2]`/`[T3]` tags) is just the *order* we tackle this list in.
 
 Source: [Excel functions by category](https://support.microsoft.com/en-us/office/excel-functions-by-category-5f91f4e9-7b42-46d2-9bd1-63f26a86c0eb) (verified 2026-06-06).
 

@@ -1,8 +1,8 @@
 # xls — project conventions
 
 Terminal spreadsheet (XLS/XLSX/CSV read+write, formula engine, CLI+TUI). Single
-publishable crate `xls`; `core`/`cli`/`tui` are internal modules (see PLAN.md
-Decision #8).
+publishable crate `xls`; `core`/`cli`/`tui` are internal modules (one publishable
+artifact — features keep `core` free of UI deps).
 
 ## Layout
 - `src/core/` — data model, formula engine, file I/O. Always compiled, no UI deps.
