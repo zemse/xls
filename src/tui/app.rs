@@ -27,6 +27,102 @@ fn scroll_pos_from_track(offset: usize, track: usize, total: usize, visible: usi
     ((offset * max_scroll + denom / 2) / denom).min(max_scroll)
 }
 
+/// A highlighted formula reference on the active sheet: normalized rectangle
+/// (r0,c0,r1,c1) plus whether the edit caret is currently inside its text span.
+pub type RefHighlight = (u32, u32, u32, u32, bool);
+
+/// Scan formula `text` for unqualified cell/range references (e.g. `A1`,
+/// `$B$2:C10`) and return them as highlight rectangles. The reference whose text
+/// span contains `caret` (a character column) is flagged active. Sheet-qualified
+/// references and text inside string literals are ignored. Pure so it can be
+/// unit-tested without a terminal.
+pub fn formula_ref_highlights(text: &str, caret: usize) -> Vec<RefHighlight> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut in_str = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '"' {
+            in_str = !in_str;
+            i += 1;
+            continue;
+        }
+        if in_str {
+            i += 1;
+            continue;
+        }
+        let prev = i.checked_sub(1).map(|p| chars[p]);
+        let boundary = !matches!(prev, Some(p) if p.is_ascii_alphanumeric() || p == '_' || p == '!' || p == '$');
+        if boundary
+            && (ch == '$' || ch.is_ascii_alphabetic())
+            && let Some((end, r0, c0, r1, c1)) = match_ref(&chars, i)
+        {
+            // Reject if it runs into an identifier, a function call `(`, or a
+            // sheet qualifier `!` — those aren't current-sheet references.
+            let after = chars.get(end);
+            let bad_after = matches!(after, Some(a) if a.is_ascii_alphanumeric() || *a == '(' || *a == '!' || *a == '_');
+            if !bad_after {
+                let active = caret >= i && caret <= end;
+                out.push((r0, c0, r1, c1, active));
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Match a cell or range reference starting at `start`. Returns the end index
+/// and the normalized rectangle (r0,c0,r1,c1).
+fn match_ref(chars: &[char], start: usize) -> Option<(usize, u32, u32, u32, u32)> {
+    let end1 = match_cell(chars, start)?;
+    let mut end = end1;
+    if chars.get(end) == Some(&':')
+        && let Some(e2) = match_cell(chars, end + 1)
+    {
+        end = e2;
+    }
+    let token: String = chars[start..end].iter().collect();
+    let range = CellRange::parse_a1(&token.to_ascii_uppercase())?;
+    let (sr, er) = (
+        range.start.row.min(range.end.row),
+        range.start.row.max(range.end.row),
+    );
+    let (sc, ec) = (
+        range.start.col.min(range.end.col),
+        range.start.col.max(range.end.col),
+    );
+    Some((end, sr, sc, er, ec))
+}
+
+/// Match a single `$?LETTERS$?DIGITS` cell address; return the end index.
+fn match_cell(chars: &[char], i: usize) -> Option<usize> {
+    let mut j = i;
+    if chars.get(j) == Some(&'$') {
+        j += 1;
+    }
+    let letters = j;
+    while chars.get(j).is_some_and(|c| c.is_ascii_alphabetic()) {
+        j += 1;
+    }
+    if j == letters {
+        return None;
+    }
+    if chars.get(j) == Some(&'$') {
+        j += 1;
+    }
+    let digits = j;
+    while chars.get(j).is_some_and(|c| c.is_ascii_digit()) {
+        j += 1;
+    }
+    if j == digits {
+        return None;
+    }
+    Some(j)
+}
+
 /// The interaction mode the app is currently in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -688,6 +784,35 @@ mod tests {
         // Scrolling up past the top clamps at 0.
         a.scroll_by(-100, 0);
         assert_eq!(a.scroll_row, 0);
+    }
+
+    #[test]
+    fn formula_ref_highlight_scan() {
+        // Range under the caret is flagged active.
+        assert_eq!(
+            formula_ref_highlights("=SUM(A1:A10)", 6),
+            vec![(0, 0, 9, 0, true)]
+        );
+        // Two single-cell refs; caret on the first.
+        assert_eq!(
+            formula_ref_highlights("=A1+B2", 2),
+            vec![(0, 0, 0, 0, true), (1, 1, 1, 1, false)]
+        );
+        // Function names are not refs; refs inside string literals are ignored.
+        assert_eq!(
+            formula_ref_highlights("=\"A1\"&B2", 0),
+            vec![(1, 1, 1, 1, false)]
+        );
+        // Sheet-qualified refs (other sheet) are skipped; current-sheet B2 kept.
+        assert_eq!(
+            formula_ref_highlights("=Sheet2!A1+B2", 0),
+            vec![(1, 1, 1, 1, false)]
+        );
+        // Absolute markers parse; lowercase is accepted.
+        assert_eq!(
+            formula_ref_highlights("=$c$3:d4", 99),
+            vec![(2, 2, 3, 3, false)]
+        );
     }
 
     #[test]

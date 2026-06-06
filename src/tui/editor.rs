@@ -33,6 +33,11 @@ impl Editor {
             .unwrap_or(0)
     }
 
+    /// The caret's character column within the (single) line.
+    pub fn caret_col(&self) -> usize {
+        self.area.cursor().1
+    }
+
     /// Move the text caret to character column `col` (clamped to the content).
     /// Used to position the caret from a mouse click.
     pub fn set_caret_col(&mut self, col: usize) {

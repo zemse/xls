@@ -60,6 +60,16 @@ pub fn selection_bg() -> Color {
     SURFACE1
 }
 
+/// Background tint for a cell referenced by the formula being edited.
+pub fn formula_ref_bg() -> Color {
+    Color::Rgb(45, 62, 80) // muted blue
+}
+
+/// Background tint for the referenced range the edit caret is currently on.
+pub fn formula_ref_active_bg() -> Color {
+    Color::Rgb(58, 90, 64) // muted green — the "range you're on"
+}
+
 /// Column / row header in its resting state.
 pub fn header() -> Style {
     Style::default().fg(SUBTEXT0).bg(SURFACE0)

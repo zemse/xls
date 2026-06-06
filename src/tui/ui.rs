@@ -5,7 +5,7 @@
 use ratatui::{prelude::*, widgets::*};
 use unicode_width::UnicodeWidthStr;
 
-use super::app::{App, Dialog, Mode};
+use super::app::{App, Dialog, Mode, formula_ref_highlights};
 use super::editor::Editor;
 use super::layout;
 use super::theme;
@@ -195,6 +195,19 @@ fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
     // Screen rect of the active cell, captured for the in-place editor.
     let mut cursor_rect: Option<(u16, u16, u16)> = None;
 
+    // While editing a formula, highlight the cell/range references it contains
+    // (the range under the caret gets a distinct colour).
+    let ref_highlights = if app.mode == Mode::Edit {
+        let text = editor.text();
+        if text.starts_with('=') {
+            formula_ref_highlights(&text, editor.caret_col())
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+
     // Body cells.
     for &(row, ry) in &row_layout {
         for &(col, cx, cw) in &col_layout {
@@ -204,9 +217,20 @@ fn draw_grid(f: &mut Frame, app: &mut App, editor: &Editor, area: Rect) {
                 cursor_rect = Some((cx, ry, cw));
             }
 
+            let ref_hl = ref_highlights
+                .iter()
+                .find(|&&(r0, c0, r1, c1, _)| row >= r0 && row <= r1 && col >= c0 && col <= c1)
+                .map(|&(.., active)| active);
+
             let mut style = cell_style(app, si, row, col);
             if is_cursor {
                 style = style.patch(theme::cursor_cell());
+            } else if let Some(active) = ref_hl {
+                style = style.bg(if active {
+                    theme::formula_ref_active_bg()
+                } else {
+                    theme::formula_ref_bg()
+                });
             } else if in_sel {
                 style = style.bg(theme::selection_bg());
             }
