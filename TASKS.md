@@ -4,7 +4,7 @@
 - [x] Horizontal scroll should work right now it works only with arrow keys not with mouse.
 - [x] Mouse scroll should scroll the page and not move the cursor
 - [x] Horizontal and vertical scrollbars -> you can refer to the project at ../md-tui to see how scroll bar is implemented
-- [ ] Ability to increase decrease the width of a column, by dragging mouse near the top column title bar it should allow changing the width by dragging
+- [x] Ability to increase decrease the width of a column, by dragging mouse near the top column title bar it should allow changing the width by dragging
 
 
 # later
