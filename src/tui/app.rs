@@ -239,8 +239,9 @@ impl App {
             mode: Mode::Normal,
             dialog: None,
             modified: false,
-            status: "arrows move · type/F2/double-click edit · Del clears · : commands · Ctrl+S save · q quit"
-                .to_string(),
+            status:
+                "arrows move · type/F2/double-click edit · Del clears · : commands · Ctrl+S save"
+                    .to_string(),
             should_quit: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),

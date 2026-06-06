@@ -490,25 +490,39 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         String::new()
     };
 
-    let left = Line::from(vec![
+    let badge = format!(" {mode} ");
+    let info = format!(
+        " {}{}{} · {} · {} ",
+        app.cursor_label(),
+        modified,
+        range,
+        kind,
+        app.status
+    );
+    // A persistent right-aligned key hint so "how do I quit/cancel?" is always
+    // answered, even after the transient status message changes.
+    let hint = match app.mode {
+        Mode::Normal => "q/Esc quit ",
+        Mode::Edit => "Esc cancel · Enter confirm ",
+        Mode::Dialog => "Esc cancel ",
+    };
+    let used = badge.width() + info.width() + hint.width();
+    let pad = (area.width as usize).saturating_sub(used);
+
+    let line = Line::from(vec![
         Span::styled(
-            format!(" {mode} "),
+            badge,
             theme::mode_badge(match app.mode {
                 Mode::Normal => theme::mode_normal(),
                 Mode::Edit => theme::mode_edit(),
                 Mode::Dialog => theme::mode_command(),
             }),
         ),
-        Span::raw(format!(
-            " {}{}{} · {} · {} ",
-            app.cursor_label(),
-            modified,
-            range,
-            kind,
-            app.status
-        )),
+        Span::raw(info),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(hint, Style::default().fg(theme::SUBTEXT0)),
     ]);
-    f.render_widget(Paragraph::new(left).style(theme::status_bar()), area);
+    f.render_widget(Paragraph::new(line).style(theme::status_bar()), area);
 }
 
 fn cell_kind(app: &App, si: usize, row: u32, col: u32) -> &'static str {
